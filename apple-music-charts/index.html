@@ -1,0 +1,2085 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Apple Music 全球榜单分析</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.8.5/d3.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/topojson/3.0.2/topojson.min.js"></script>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #f5f5f7; --surface: #ffffff; --surface2: #f0f0f3;
+    --border: rgba(0,0,0,0.08); --border2: rgba(0,0,0,0.14);
+    --accent: #fa2d48; --accent2: #d9263c; --text: #1d1d1f;
+    --text2: #6e6e73; --text3: #aeaeb2; --green: #1db954;
+    --blue: #0071e3; --purple: #a855f7; --amber: #f59e0b;
+    --radius: 12px; --radius-sm: 8px;
+    --grid-line: rgba(0,0,0,0.06); --grid-line2: rgba(0,0,0,0.04);
+    --hover-bg: rgba(0,0,0,0.03); --hover-border: rgba(0,0,0,0.18);
+    --chip-bg: rgba(250,45,72,0.08); --mini-flag-bg: rgba(0,0,0,0.05);
+    --header-grad: linear-gradient(135deg,#fff5f7 0%,#f8f8fc 50%,#f0f5ff 100%);
+    --title-grad: linear-gradient(90deg,#1d1d1f 0%,#fa2d48 100%);
+    --fetch-hover: #e01f3a; --fetch-disabled: #c7c7cc;
+    --progress-grad: linear-gradient(90deg,#fa2d48,#ff6b8a);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0a0a0f; --surface: #13131a; --surface2: #1c1c28;
+      --border: rgba(255,255,255,0.08); --border2: rgba(255,255,255,0.14);
+      --accent: #fa2d48; --accent2: #ff6b8a; --text: #f0f0f5;
+      --text2: #8888a0; --text3: #555568; --green: #1db954;
+      --blue: #4a9eff; --purple: #a855f7; --amber: #f59e0b;
+      --grid-line: rgba(255,255,255,0.06); --grid-line2: rgba(255,255,255,0.04);
+      --hover-bg: rgba(255,255,255,0.02); --hover-border: rgba(255,255,255,0.18);
+      --chip-bg: rgba(250,45,72,0.12); --mini-flag-bg: rgba(255,255,255,0.07);
+      --header-grad: linear-gradient(135deg,#1a0510 0%,#0d0d1a 50%,#0a1520 100%);
+      --title-grad: linear-gradient(90deg,#fff 0%,#fa2d48 100%);
+      --fetch-hover: #e01f3a; --fetch-disabled: #555;
+      --progress-grad: linear-gradient(90deg,#fa2d48,#ff6b8a);
+    }
+  }
+  body { background:var(--bg); color:var(--text); font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; font-size:14px; line-height:1.6; min-height:100vh; }
+
+  .header { background:var(--header-grad); border-bottom:1px solid var(--border); padding:16px 24px; display:flex; align-items:center; justify-content:space-between; position:sticky; top:0; z-index:100; }
+  .header-left { display:flex; align-items:center; gap:12px; }
+  .logo { width:36px; height:36px; background:var(--accent); border-radius:8px; display:flex; align-items:center; justify-content:center; font-size:20px; }
+  .header h1 { font-size:18px; font-weight:600; background:var(--title-grad); -webkit-background-clip:text; -webkit-text-fill-color:transparent; }
+  .header-subtitle { font-size:12px; color:var(--text2); margin-top:2px; }
+  .header-right { display:flex; align-items:center; gap:10px; }
+  .mode-select { background:var(--surface2); border:1px solid var(--border); color:var(--text2); padding:7px 10px; border-radius:8px; font-size:12px; cursor:pointer; }
+  .fetch-btn { background:var(--accent); color:white; border:none; padding:9px 18px; border-radius:20px; font-size:13px; font-weight:500; cursor:pointer; display:flex; align-items:center; gap:7px; transition:all .2s; white-space:nowrap; }
+  .fetch-btn:hover { background:var(--fetch-hover); }
+  .fetch-btn:disabled { background:var(--fetch-disabled); cursor:not-allowed; }
+  .spin { animation:spin 1s linear infinite; display:inline-block; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  .lang-toggle { display:flex;align-items:center;gap:2px;background:var(--surface2);border:1px solid var(--border);border-radius:20px;padding:4px 6px;cursor:pointer;font-size:11px;font-weight:500;flex-shrink:0 }
+  .lang-toggle span { padding:2px 6px;border-radius:12px;transition:all .15s;color:var(--text2) }
+  .lang-toggle span.active { background:var(--accent);color:white; }
+  .lang-toggle:hover { border-color:var(--border2); }
+
+  .container { max-width:1440px; margin:0 auto; padding:20px 24px; }
+
+  .stats-bar { display:grid; grid-template-columns:repeat(5,1fr); gap:10px; margin-bottom:20px; }
+  .stat-card { background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); padding:14px 16px; }
+  .stat-card .label { font-size:11px; color:var(--text2); margin-bottom:5px; }
+  .stat-card .value { font-size:26px; font-weight:700; }
+  .stat-card .sub { font-size:11px; color:var(--text3); margin-top:2px; }
+
+  .tabs { display:flex; gap:3px; background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:4px; margin-bottom:18px; overflow-x:auto; flex-shrink:0; }
+  .tab { padding:7px 14px; border-radius:7px; cursor:pointer; font-size:12px; font-weight:500; color:var(--text2); transition:all .2s; white-space:nowrap; background:transparent; border:none; }
+  .tab.active { background:var(--surface2); color:var(--text); }
+  .tab:hover:not(.active) { color:var(--text); }
+
+  .panel { display:none; }
+  .panel.active { display:block; }
+
+  .grid-2 { display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-bottom:16px; }
+  .grid-3 { display:grid; grid-template-columns:repeat(3,1fr); gap:14px; margin-bottom:16px; }
+  .grid-4 { display:grid; grid-template-columns:repeat(4,1fr); gap:14px; margin-bottom:16px; }
+  .grid-main { display:grid; grid-template-columns:1.4fr 1fr; gap:14px; margin-bottom:16px; }
+
+  .card { background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); padding:18px; }
+  .card-header { display:flex; align-items:center; justify-content:space-between; margin-bottom:14px; }
+  .card-title { font-size:13px; font-weight:600; color:var(--text); display:flex; align-items:center; gap:8px; }
+  .card-badge { font-size:10px; padding:2px 7px; border-radius:10px; font-weight:500; }
+  .badge-red { background:rgba(250,45,72,.15); color:var(--accent2); }
+  .badge-green { background:rgba(29,185,84,.15); color:var(--green); }
+  .badge-blue { background:rgba(74,158,255,.15); color:var(--blue); }
+  .badge-purple { background:rgba(168,85,247,.15); color:var(--purple); }
+  .badge-amber { background:rgba(245,158,11,.15); color:var(--amber); }
+
+  .chart-wrap { position:relative; width:100%; }
+
+  /* Country region tabs */
+  .region-tabs { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:12px; }
+  .region-tab { padding:4px 12px; border-radius:12px; font-size:11px; cursor:pointer; border:1px solid var(--border); background:transparent; color:var(--text2); transition:all .15s; }
+  .region-tab.active { background:var(--accent); border-color:var(--accent); color:white; }
+
+  /* Country grid */
+  .country-grid { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:14px; max-height:200px; overflow-y:auto; padding:2px; }
+  .country-grid::-webkit-scrollbar { width:3px; }
+  .country-grid::-webkit-scrollbar-thumb { background:var(--border2); border-radius:2px; }
+  .country-chip { padding:4px 10px; border-radius:16px; font-size:11px; cursor:pointer; border:1px solid var(--border); background:var(--surface2); color:var(--text2); transition:all .12s; display:flex; align-items:center; gap:5px; white-space:nowrap; }
+  .country-chip.selected { border-color:var(--accent); background:var(--chip-bg); color:var(--text); }
+  .country-chip:hover:not(.selected) { border-color:var(--border2); color:var(--text); }
+  .country-chip.no-data { opacity:.35; cursor:not-allowed; }
+
+  /* Rankings table */
+  .rank-table { width:100%; border-collapse:collapse; }
+  .rank-table th { font-size:10px; color:var(--text3); text-transform:uppercase; letter-spacing:.05em; padding:7px 10px; text-align:left; border-bottom:1px solid var(--border); font-weight:500; }
+  .rank-table td { padding:8px 10px; border-bottom:1px solid var(--border); font-size:12px; vertical-align:middle; }
+  .rank-table tr:last-child td { border-bottom:none; }
+  .rank-table tr:hover td { background:var(--hover-bg); }
+  .rank-num { font-size:14px; font-weight:700; color:var(--text2); min-width:28px; display:inline-block; }
+  .rank-num.gold { color:#FFD700; }
+  .rank-num.silver { color:#C0C0C0; }
+  .rank-num.bronze { color:#CD7F32; }
+  .song-cover { width:36px; height:36px; border-radius:5px; object-fit:cover; background:var(--surface2); flex-shrink:0; }
+  .song-info { display:flex; align-items:center; gap:9px; }
+  .song-title { font-weight:500; color:var(--text); font-size:12px; }
+  .song-artist { font-size:11px; color:var(--text2); margin-top:1px; }
+  .genre-tag { font-size:10px; padding:2px 7px; border-radius:8px; background:var(--surface2); color:var(--text2); white-space:nowrap; }
+  .rc-up { color:var(--green); background:rgba(29,185,84,.1); font-size:10px; font-weight:600; padding:1px 5px; border-radius:3px; }
+  .rc-hot { color:var(--accent2); background:rgba(250,45,72,.1); font-size:10px; font-weight:600; padding:1px 5px; border-radius:3px; }
+  .rc-same { color:var(--text3); font-size:10px; }
+
+  /* Compare */
+  .compare-selects { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-bottom:14px; }
+  .compare-selects select { background:var(--surface2); border:1px solid var(--border); color:var(--text); padding:7px 10px; border-radius:8px; font-size:12px; cursor:pointer; min-width:130px; }
+
+  /* Map */
+  #world-map path { transition:fill .15s; cursor:pointer; }
+  #world-map path:hover { opacity:.75; }
+  .map-tooltip { position:absolute; background:var(--surface2); border:1px solid var(--border2); border-radius:8px; padding:9px 12px; font-size:11px; pointer-events:none; display:none; z-index:200; min-width:160px; max-width:220px; }
+  .map-tooltip strong { display:block; font-size:12px; margin-bottom:3px; }
+
+  /* Fetch progress */
+  .fetch-progress { background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); padding:16px 20px; margin-bottom:16px; display:none; }
+  .fetch-progress.active { display:block; }
+  .progress-text { font-size:12px; color:var(--text2); margin-bottom:7px; display:flex; justify-content:space-between; }
+  .progress-bar { height:4px; background:var(--surface2); border-radius:2px; overflow:hidden; }
+  .progress-fill { height:100%; background:var(--progress-grad); border-radius:2px; transition:width .2s; }
+
+  /* Country detail */
+  .detail-split { display:grid; grid-template-columns:1.5fr 1fr; gap:14px; }
+  .table-scroll { overflow-y:auto; max-height:420px; }
+  .table-scroll::-webkit-scrollbar { width:3px; }
+  .table-scroll::-webkit-scrollbar-thumb { background:var(--border2); border-radius:2px; }
+
+  /* Crossover */
+  .crossover-card { background:var(--surface2); border-radius:8px; padding:11px 13px; display:flex; align-items:center; gap:10px; margin-bottom:7px; }
+  .crossover-info { flex:1; min-width:0; }
+  .crossover-name { font-size:12px; font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .crossover-artist { font-size:11px; color:var(--text2); margin-top:1px; }
+  .crossover-countries { display:flex; flex-wrap:wrap; gap:3px; margin-top:5px; }
+  .mini-flag { font-size:10px; padding:1px 5px; background:var(--mini-flag-bg); border-radius:4px; }
+  .crossover-count { font-size:18px; font-weight:700; color:var(--accent2); min-width:36px; text-align:center; }
+  .crossover-label { font-size:9px; color:var(--text3); text-align:center; }
+
+  /* Insight */
+  .insight-item { background:var(--surface2); border-radius:8px; padding:11px 13px; display:flex; align-items:flex-start; gap:9px; margin-bottom:8px; }
+  .insight-icon { font-size:16px; width:30px; height:30px; border-radius:7px; display:flex; align-items:center; justify-content:center; flex-shrink:0; }
+  .insight-icon.red { background:rgba(250,45,72,.15); }
+  .insight-icon.green { background:rgba(29,185,84,.15); }
+  .insight-icon.blue { background:rgba(74,158,255,.15); }
+  .insight-icon.amber { background:rgba(245,158,11,.15); }
+  .insight-icon.purple { background:rgba(168,85,247,.15); }
+  .insight-text .title { font-size:12px; font-weight:500; }
+  .insight-text .desc { font-size:11px; color:var(--text2); margin-top:2px; }
+
+  .empty-state { text-align:center; padding:50px 20px; color:var(--text2); }
+  .empty-state .icon { font-size:40px; margin-bottom:12px; }
+  .empty-state .title { font-size:14px; font-weight:500; margin-bottom:6px; color:var(--text); }
+  .empty-state .desc { font-size:12px; }
+
+  .toast { position:fixed; bottom:20px; right:20px; background:var(--surface2); border:1px solid var(--border2); border-radius:10px; padding:10px 16px; font-size:12px; z-index:999; display:none; }
+
+  @media(max-width:900px) {
+    .stats-bar { grid-template-columns:repeat(3,1fr); }
+    .grid-2,.grid-main,.detail-split { grid-template-columns:1fr; }
+    .grid-3 { grid-template-columns:1fr 1fr; }
+    .grid-4 { grid-template-columns:1fr 1fr; }
+  }
+  @media(max-width:768px) {
+    .header { flex-wrap:wrap; gap:8px; padding:12px 14px; }
+    .header-left { flex:1 1 auto; min-width:0; }
+    .header h1 { font-size:15px; }
+    .header-subtitle { font-size:10px; }
+    .header-right { flex:1 1 100%; display:flex; flex-wrap:wrap; gap:6px; justify-content:flex-end; }
+    .mode-select { font-size:11px; padding:5px 8px; }
+    .fetch-btn { padding:7px 14px; font-size:12px; }
+    .container { padding:14px 12px; }
+    .stats-bar { grid-template-columns:repeat(2,1fr); gap:6px; }
+    .stat-card { padding:10px 12px; }
+    .stat-card .value { font-size:20px; }
+    .tabs { gap:1px; padding:3px; }
+    .tab { padding:6px 10px; font-size:11px; }
+    .card { padding:14px 12px; }
+    .grid-2,.grid-main,.detail-split,.grid-3,.grid-4 { grid-template-columns:1fr; }
+    .compare-selects { gap:6px; }
+    .compare-selects select { min-width:100px; font-size:11px; padding:5px 8px; }
+    .rank-table th,.rank-table td { padding:6px 7px; font-size:11px; }
+    .song-cover { width:30px; height:30px; }
+    .table-scroll { overflow-x:auto; -webkit-overflow-scrolling:touch; }
+    .crossover-card { padding:8px 10px; gap:7px; }
+    .crossover-count { font-size:15px; }
+    .map-tooltip { font-size:10px; min-width:120px; max-width:180px; }
+    .toast { bottom:10px; right:10px; left:10px; text-align:center; font-size:11px; }
+  }
+  @media(max-width:480px) {
+    .header h1 { font-size:14px; }
+    .stats-bar { grid-template-columns:1fr 1fr; gap:4px; }
+    .stat-card .value { font-size:18px; }
+    .stat-card .label { font-size:10px; }
+    .stat-card .sub { font-size:10px; }
+    .tab { padding:5px 8px; font-size:10px; }
+    .card { padding:12px 10px; border-radius:8px; }
+    .card-title { font-size:12px; }
+    #search-input { min-width:0; font-size:12px; padding:7px 10px; }
+    .fetch-btn { padding:6px 10px; font-size:11px; }
+    .mode-select { padding:4px 6px; font-size:10px; }
+  }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <div class="header-left">
+    <div class="logo">♪</div>
+    <div>
+      <h1 id="title-text">Apple Music 全球榜单分析</h1>
+      <div class="header-subtitle" id="last-update">支持 100+ 国家/地区 · 点击右侧按钮加载数据</div>
+    </div>
+  </div>
+  <div class="header-right">
+    <div class="lang-toggle" id="lang-toggle" onclick="toggleLang()" title="切换语言 / Switch Language">
+      <span id="lang-zh" class="active">中</span><span id="lang-en">EN</span>
+    </div>
+    <select class="mode-select" id="fetch-limit-select">
+      <option value="25">Top 25（快速）</option>
+      <option value="50" selected>Top 50（推荐）</option>
+      <option value="100">Top 100（完整）</option>
+    </select>
+    <select class="mode-select" id="region-filter-select" onchange="onRegionPresetChange()">
+      <option value="key20">重点 20 国</option>
+      <option value="asia">亚太地区</option>
+      <option value="europe">欧洲</option>
+      <option value="americas">南北美洲</option>
+      <option value="africa">非洲/中东</option>
+      <option value="all">全部 100+ 国</option>
+    </select>
+    <button class="fetch-btn" id="fetch-btn" onclick="fetchAllData()">
+      <span id="btn-icon">⟳</span>
+      <span id="btn-text">抓取数据</span>
+    </button>
+  </div>
+</div>
+
+<div class="container">
+
+  <div class="fetch-progress" id="fetch-progress">
+    <div class="progress-text">
+      <span id="progress-text">正在初始化...</span>
+      <span id="progress-count" style="color:var(--text3)">0 / 0</span>
+    </div>
+    <div class="progress-bar"><div class="progress-fill" id="progress-fill" style="width:0%"></div></div>
+  </div>
+
+  <div class="stats-bar">
+    <div class="stat-card">
+      <div class="label" id="stat-countries-label">🌍 已加载国家/地区</div>
+      <div class="value" id="stat-countries">0</div>
+      <div class="sub" id="stat-countries-sub">个 storefront</div>
+    </div>
+    <div class="stat-card">
+      <div class="label" id="stat-songs-label">🎵 追踪歌曲总数</div>
+      <div class="value" id="stat-songs">0</div>
+      <div class="sub" id="stat-songs-sub">首独立曲目</div>
+    </div>
+    <div class="stat-card">
+      <div class="label" id="stat-crossover-label">🔥 跨国上榜歌曲</div>
+      <div class="value" id="stat-crossover">0</div>
+      <div class="sub" id="stat-crossover-sub">首多国同步上榜</div>
+    </div>
+    <div class="stat-card">
+      <div class="label" id="stat-artist-label">👑 全球最强艺人</div>
+      <div class="value" id="stat-artist" style="font-size:14px;padding-top:6px">-</div>
+      <div class="sub" id="stat-artist-sub">多国上榜最多</div>
+    </div>
+    <div class="stat-card">
+      <div class="label" id="stat-genre-label">🎸 主流流派</div>
+      <div class="value" id="stat-genre" style="font-size:14px;padding-top:6px">-</div>
+      <div class="sub" id="stat-genre-sub">出现频率最高</div>
+    </div>
+  </div>
+
+  <div class="tabs">
+    <button class="tab active" onclick="switchTab('overview',this)">📊 总览</button>
+    <button class="tab" onclick="switchTab('global',this)">🌐 全球榜</button>
+    <button class="tab" onclick="switchTab('countries',this)">🗺 国家榜单</button>
+    <button class="tab" onclick="switchTab('compare',this)">⚡ 国家对比</button>
+    <button class="tab" onclick="switchTab('crossover',this)">🔥 跨国热歌</button>
+    <button class="tab" onclick="switchTab('search',this)">🔍 歌曲搜索</button>
+    <button class="tab" onclick="switchTab('insights',this)">💡 数据洞察</button>
+  </div>
+
+  <!-- OVERVIEW -->
+  <div class="panel active" id="panel-overview">
+    <div class="grid-main">
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title" id="ov-map-title">🌍 全球热度地图</div>
+          <span class="card-badge badge-red" id="ov-map-badge">跨国歌曲覆盖度</span>
+        </div>
+        <div style="position:relative">
+          <div id="world-map"></div>
+          <div class="map-tooltip" id="map-tooltip"></div>
+        </div>
+        <div style="display:flex;gap:16px;margin-top:10px;font-size:10px;color:var(--text3)">
+          <span id="ov-map-legend">■ 颜色越深 = 跨国热歌覆盖越高</span>
+          <span id="ov-map-click">· 点击国家查看详情</span>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title" id="ov-crossover-title">🔥 跨国热歌 Top 10</div>
+          <span class="card-badge badge-red" id="ov-crossover-badge">全球爆款</span>
+        </div>
+        <div id="crossover-preview">
+          <div class="empty-state"><div class="icon">🎵</div><div class="title" id="es-nodata">暂无数据</div><div class="desc" id="es-clickfetch">点击抓取数据加载</div></div>
+        </div>
+      </div>
+    </div>
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title" id="ov-genre-title">📈 全球 Top10 流派分布</div>
+          <span class="card-badge badge-blue" id="ov-genre-badge">流派统计</span>
+        </div>
+        <div class="chart-wrap" style="height:240px">
+          <canvas id="genre-chart" role="img" aria-label="流派分布">流派图</canvas>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title" id="ov-artist-title">🎤 艺人全球影响力 Top 12</div>
+          <span class="card-badge badge-purple" id="ov-artist-badge">上榜国家数</span>
+        </div>
+        <div class="chart-wrap" style="height:240px">
+          <canvas id="artist-chart" role="img" aria-label="艺人影响力">艺人图</canvas>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- GLOBAL CHART -->
+  <div class="panel" id="panel-global">
+    <div class="grid-main">
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title" id="gl-us-title">🇺🇸 美国 Apple Music 实时榜</div>
+          <span class="card-badge badge-green" id="gl-rss-badge">iTunes RSS</span>
+        </div>
+        <div class="table-scroll">
+          <table class="rank-table">
+            <thead><tr><th style="width:36px">#</th><th id="gl-th-song">歌曲</th><th style="width:70px" id="gl-th-genre">流派</th><th style="width:66px" id="gl-th-cross">跨国榜</th></tr></thead>
+            <tbody id="global-tbody">
+              <tr><td colspan="4" style="text-align:center;padding:36px;color:var(--text2)" id="gl-loading">加载数据后显示</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title" id="gl-overview-title">📋 各国 #1 概览</div>
+          <span class="card-badge badge-blue" id="summary-badge">-</span>
+        </div>
+        <div id="country-summary-list" style="display:flex;flex-direction:column;gap:6px;max-height:520px;overflow-y:auto">
+          <div class="empty-state"><div class="icon">🌍</div><div class="title" id="gl-waiting">等待数据</div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- COUNTRIES -->
+  <div class="panel" id="panel-countries">
+    <div class="card" style="margin-bottom:14px">
+      <div class="card-header" style="margin-bottom:10px">
+        <div class="card-title" id="ct-select-title">选择国家/地区</div>
+        <span id="loaded-count-badge" class="card-badge badge-green">-</span>
+      </div>
+      <div class="region-tabs" id="region-tabs">
+        <button class="region-tab active" onclick="filterByRegion('all',this)">全部</button>
+        <button class="region-tab" onclick="filterByRegion('asia',this)">亚太</button>
+        <button class="region-tab" onclick="filterByRegion('europe',this)">欧洲</button>
+        <button class="region-tab" onclick="filterByRegion('namerica',this)">北美</button>
+        <button class="region-tab" onclick="filterByRegion('latam',this)">拉美/南美</button>
+        <button class="region-tab" onclick="filterByRegion('africa',this)">非洲</button>
+        <button class="region-tab" onclick="filterByRegion('mideast',this)">中东</button>
+      </div>
+      <div class="country-grid" id="country-chips"></div>
+    </div>
+    <div id="country-detail-panel">
+      <div class="empty-state"><div class="icon">🗺</div><div class="title" id="ct-sel-country">请选择国家</div><div class="desc" id="ct-sel-desc">点击上方国家/地区查看详细榜单</div></div>
+    </div>
+  </div>
+
+  <!-- COMPARE -->
+  <div class="panel" id="panel-compare">
+    <div class="card" style="margin-bottom:14px">
+      <div class="card-header"><div class="card-title" id="cp-title">⚡ 国家对比分析</div></div>
+      <div class="compare-selects">
+        <span style="color:var(--text2);font-size:12px" id="cp-vs">对比</span>
+        <select id="compare-a" onchange="renderCompare()"></select>
+        <span style="color:var(--text2);font-size:12px">vs</span>
+        <select id="compare-b" onchange="renderCompare()"></select>
+        <select id="compare-c" onchange="renderCompare()"><option value="" id="cp-opt-c">+ 第三国</option></select>
+        <select id="compare-d" onchange="renderCompare()"><option value="" id="cp-opt-d">+ 第四国</option></select>
+      </div>
+    </div>
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title" id="cp-common-title">📊 共同上榜歌曲</div>
+          <span class="card-badge badge-green" id="overlap-badge">-</span>
+        </div>
+        <div class="table-scroll">
+          <table class="rank-table">
+            <thead><tr><th>歌曲</th><th id="ch-a" style="width:58px">-</th><th id="ch-b" style="width:58px">-</th><th id="ch-c" style="width:58px">-</th><th id="ch-d" style="width:58px">-</th></tr></thead>
+            <tbody id="overlap-tbody"><tr><td colspan="5" style="text-align:center;padding:28px;color:var(--text2)">选择国家后显示</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-header"><div class="card-title" id="cp-radar-title">🎸 流派偏好雷达图</div></div>
+        <div class="chart-wrap" style="height:290px">
+          <canvas id="compare-chart" role="img" aria-label="流派雷达">流派对比</canvas>
+        </div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-header"><div class="card-title" id="cp-unique-title">🏆 各自独有上榜歌曲（Top 8）</div></div>
+      <div id="unique-songs-grid" style="display:grid;grid-template-columns:1fr 1fr;gap:14px"></div>
+    </div>
+  </div>
+
+  <!-- CROSSOVER -->
+  <div class="panel" id="panel-crossover">
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title" id="xo-title">🔥 跨国爆款 Top 50</div>
+          <span class="card-badge badge-red" id="xo-badge">按上榜国家数排序</span>
+        </div>
+        <div class="table-scroll" style="max-height:600px">
+          <div id="crossover-list"><div class="empty-state"><div class="icon">🔥</div><div class="title">加载数据后显示</div></div></div>
+        </div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:14px">
+        <div class="card">
+          <div class="card-header"><div class="card-title" id="xo-dist-title">📊 上榜国家数分布</div></div>
+          <div class="chart-wrap" style="height:220px">
+            <canvas id="crossover-chart" role="img" aria-label="跨国分布">分布图</canvas>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-header"><div class="card-title" id="xo-sim-title">🌏 地区音乐相似度</div></div>
+          <div class="chart-wrap" style="height:220px">
+            <canvas id="similarity-chart" role="img" aria-label="相似度">相似度</canvas>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-header"><div class="card-title" id="xo-rel-title">📅 近期发行统计</div></div>
+          <div class="chart-wrap" style="height:160px">
+            <canvas id="release-chart" role="img" aria-label="发行分布">发行图</canvas>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SEARCH -->
+  <div class="panel" id="panel-search">
+    <div class="card" style="margin-bottom:14px">
+      <div class="card-header" style="margin-bottom:12px">
+        <div class="card-title" id="sr-title">🔍 歌曲 / 艺人全球热度搜索</div>
+        <span class="card-badge badge-blue" id="sr-badge">iTunes 搜索</span>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <input id="search-input" type="text" placeholder="输入歌曲名或艺人名称，如 Taylor Swift、Anti-Hero..."
+          style="flex:1;min-width:200px;padding:9px 13px;border-radius:8px;border:1px solid var(--border);background:var(--surface2);color:var(--text);font-size:13px;outline:none"
+          onkeydown="if(event.key==='Enter')performSearch()">
+        <select id="search-type" style="padding:9px 10px;border-radius:8px;border:1px solid var(--border);background:var(--surface2);color:var(--text2);font-size:12px;cursor:pointer">
+          <option value="song">🎵 搜歌曲</option>
+          <option value="artist">🎤 搜艺人</option>
+        </select>
+        <button onclick="performSearch()" id="search-btn"
+          style="padding:9px 18px;border-radius:8px;border:none;background:var(--accent);color:white;font-size:13px;font-weight:500;cursor:pointer">
+          搜索</button>
+      </div>
+      <div id="search-status" style="font-size:11px;color:var(--text3);margin-top:8px;min-height:16px"></div>
+    </div>
+    <div class="grid-2" id="search-results-grid" style="display:none">
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title" id="search-results-title">🎵 搜索结果</div>
+          <span class="card-badge badge-blue" id="search-results-count">0 条</span>
+        </div>
+        <div id="search-results-list" style="display:flex;flex-direction:column;gap:6px;max-height:520px;overflow-y:auto"></div>
+      </div>
+      <div id="search-detail-panel">
+        <div class="empty-state"><div class="icon">🔍</div><div class="title">选择搜索结果查看详情</div><div class="desc">点击左侧歌曲或艺人，查看全球热度分布</div></div>
+      </div>
+    </div>
+    <div id="search-empty" class="card" style="display:none">
+      <div class="empty-state"><div class="icon">🔍</div><div class="title">输入关键词开始搜索</div><div class="desc">支持搜索歌曲名称或艺人名称</div></div>
+    </div>
+  </div>
+
+  <!-- INSIGHTS -->
+  <div class="panel" id="panel-insights">
+    <div class="grid-2" style="margin-bottom:14px">
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title" id="ins-title">💡 全球数据洞察</div>
+          <span class="card-badge badge-amber" id="ins-badge">自动分析</span>
+        </div>
+        <div id="insight-list"><div class="empty-state"><div class="icon">💡</div><div class="title">加载数据后生成</div></div></div>
+      </div>
+      <div class="card">
+        <div class="card-header"><div class="card-title" id="ins-heat-title">🔥 国家跨国参与度排行</div></div>
+        <div class="chart-wrap" style="height:380px">
+          <canvas id="heatrank-chart" role="img" aria-label="热度排名">热度排名</canvas>
+        </div>
+      </div>
+    </div>
+    <div class="grid-3">
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title" id="ins-div-title">🎵 流派多样性排行</div>
+          <span class="card-badge badge-purple">Top 10</span>
+        </div>
+        <div id="diversity-list"></div>
+      </div>
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title" id="ins-new-title">🆕 最新发行 Top 10</div>
+          <span class="card-badge badge-green" id="ins-30d-badge">近 30 天</span>
+        </div>
+        <div id="new-songs-list"></div>
+      </div>
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title" id="ins-region-title">🌐 地区覆盖统计</div>
+          <span class="card-badge badge-blue" id="ins-loaded-badge">已加载</span>
+        </div>
+        <div id="region-stats-list"></div>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+// ============================================================
+// TRANSLATION SYSTEM
+// ============================================================
+const I18N = {
+  zh: {
+    // Header
+    title: 'Apple Music 全球榜单分析',
+    subtitle: '支持 100+ 国家/地区 · 点击右侧按钮加载数据',
+    fetching: '抓取中',
+    processing: '处理数据中...',
+    loaded: '已加载',
+    updated: '更新于',
+    // Stats
+    countriesLabel: '已加载国家/地区', countriesSub: '个 storefront',
+    songsLabel: '追踪歌曲总数', songsSub: '首独立曲目',
+    crossoverLabel: '跨国上榜歌曲', crossoverSub: '首多国同步上榜',
+    artistLabel: '全球最强艺人', artistSub: '多国上榜最多',
+    genreLabel: '主流流派', genreSub: '出现频率最高',
+    // Limits
+    limit25: 'Top 25（快速）', limit50: 'Top 50（推荐）', limit100: 'Top 100（完整）',
+    // Regions
+    regionKey20: '重点 20 国', regionAsia: '亚太地区', regionEurope: '欧洲',
+    regionAmericas: '南北美洲', regionAfrica: '非洲/中东', regionAll: '全部 100+ 国',
+    // Tabs
+    tabOverview: '总览', tabGlobal: '全球榜', tabCountries: '国家榜单',
+    tabCompare: '国家对比', tabCrossover: '跨国热歌', tabSearch: '歌曲搜索', tabInsights: '数据洞察',
+    // Overview
+    worldMapTitle: '全球热度地图', mapSubtitle: '跨国歌曲覆盖度', mapLegend: '颜色越深 = 跨国热歌覆盖越高', mapClick: '点击国家查看详情',
+    crossoverTop10Title: '跨国热歌 Top 10', crossoverTop10Sub: '全球爆款',
+    genreChartTitle: '全球 Top10 流派分布', genreChartSub: '流派统计',
+    artistChartTitle: '艺人全球影响力 Top 12', artistChartSub: '上榜国家数',
+    // Global
+    globalChartTitle: '🌐 全球榜单概览', globalTopTitle: '美国 Top 100 完整榜单', globalTopSub: '完整榜单',
+    // Countries
+    countriesTitle: '🗺 国家榜单', countriesSub: '点击国家查看详细数据',
+    // Compare
+    compareTitle: '⚡ 国家对比', compareSub: '选择 2-4 个国家进行对比分析',
+    compareSelect: '选择国家...', compareBtn: '开始对比',
+    commonSongs: '共同上榜歌曲', commonArtist: '共同艺人',
+    uniqueSongs: '独有歌曲', commonGenre: '共同流派',
+    noData: '暂无数据', clickFetch: '点击抓取数据加载',
+    // Crossover
+    crossoverTitle: '🔥 跨国热歌 Top 50', crossoverSub: '上榜国家数最多',
+    distribution: '各国分布', similarity: '地区相似度', releaseTrend: '发行年份趋势',
+    // Search
+    searchTitle: '🔍 歌曲 / 艺人全球热度搜索', searchSub: 'iTunes 搜索',
+    searchPlaceholder: '输入歌曲名或艺人名称，如 Taylor Swift、Anti-Hero...',
+    searchTypeSong: '搜歌曲', searchTypeArtist: '搜艺人', searchBtn: 'Search',
+    searchResults: '搜索结果', searchNoResult: '无结果，请换关键词重试',
+    searchResultsNum: '条',
+    globalHeat: '已加载国家榜单排行', crossGlobalHeat: '跨国热度（全量数据）',
+    noSongFound: '已加载的', noArtistFound: '已加载的', noArtistFound2: '国榜单中未找到此艺人的歌曲',
+    noArtistFound3: '请先抓取更多数据',
+    // Insights
+    insightsTitle: '💡 数据洞察', insightsSub: '基于已加载数据的智能分析',
+    // Footer
+    countriesLabel2: '国', songsLabel2: '首', // used in various places
+    // Buttons
+    fetchData: '抓取数据', refreshing: '刷新数据', fetchingBtn: '抓取中...',
+    // Misc
+    countries: '国', entries: '条',
+    // Country detail
+    cdSongs: '首', cdRegion: '地区', cdGenre: '主流派', cdGenreDist: '流派分布',
+    cdCrossSongs: ''+''+'', cdNoCross: 'No cross-country data',
+    cdSong: '歌曲', cdCrossCol: '跨国',
+    // Crossover
+    xoCountrysChart: '国', xoCountryOnChart: 'countries',
+    // Compare
+    cpCommon: '首', cpNoCommon: 'No common songs found', cpUnique: '独有',
+    // Insights
+    insCrossCount: '跨国歌曲数', insSimPct: '相似度%', insArtistCount: '上榜国家数',
+    insDiversity: '种', insDaysAgo: '天前', insToday: '今天', insRelease: '发行',
+    insNoRecent: 'No recent data', insSongCount: '首',
+    // Search
+    srSearching: 'Searching...', srCalling: 'Calling iTunes Search API...',
+    srFound: '找到', srResults: '条结果', srNoResult: '无结果，请换关键词重试',
+    srArtist: '艺人', srUnknownGenre: '未知流派', srSongRelease: '发行',
+    srOpenApple: '在 Apple Music 中打开', srViewApple: ''+''+'',
+    srCountryOnChart: '国上榜', srRecords: '条记录', srCountryDetail: ''+''+'',
+    srChartIn: '国榜单中未找到此艺人的歌曲', srNotInCharts: '国榜单中未找到此歌曲',
+    srFetchMore: '请先抓取更多国家数据，或此歌曲未进入这些国家的 Top 榜单',
+    srNoData: '暂无数据', srClickFetch: '点击抓取数据加载', srWaiting: '等待数据',
+    srSelectCountry: '请选择国家', srSelectCountryDesc: '点击上方国家/地区查看详细榜单',
+    srLoadToShow: '加载数据后显示', srLoadToGen: '加载数据后生成',
+    // Region tabs
+    rtAll: '全部', rtAsia: '亚太', rtEurope: '欧洲', rtNA: '北美',
+    rtLatam: '拉美/南美', rtAfrica: '非洲', rtME: '中东',
+    // Map
+    mapCrossSong: '跨国歌曲', mapTop3: 'Top 3', mapLoadFail: 'Map data failed to load, check your connection',
+    // File protocol warning
+    fileWarning: '⚠️ 请用 HTTP 服务器打开本页面（file:// 协议下无法抓取数据），或双击 start.command',
+  },
+  en: {
+    title: 'Apple Music Global Charts Analytics',
+    subtitle: '100+ countries/regions · Click button to load data',
+    fetching: 'Fetching',
+    processing: 'Processing...',
+    loaded: 'Loaded',
+    updated: 'Updated at',
+    countriesLabel: 'Countries/Regions Loaded', countriesSub: 'storefronts',
+    songsLabel: 'Total Songs Tracked', songsSub: 'unique tracks',
+    crossoverLabel: 'Cross-Country Hits', crossoverSub: 'songs in multiple countries',
+    artistLabel: 'Top Global Artist', artistSub: 'most countries',
+    genreLabel: 'Top Genre', genreSub: 'most frequent',
+    limit25: 'Top 25 (Fast)', limit50: 'Top 50 (Recommended)', limit100: 'Top 100 (Full)',
+    regionKey20: 'Top 20', regionAsia: 'Asia Pacific', regionEurope: 'Europe',
+    regionAmericas: 'Americas', regionAfrica: 'Africa/Middle East', regionAll: 'All 100+ Countries',
+    tabOverview: 'Overview', tabGlobal: 'Global', tabCountries: 'Countries',
+    tabCompare: 'Compare', tabCrossover: 'Crossover Hits', tabSearch: 'Search', tabInsights: 'Insights',
+    worldMapTitle: 'Global Heat Map', mapSubtitle: 'Cross-country song coverage', mapLegend: 'Darker = more cross-country hits', mapClick: 'Click country for details',
+    crossoverTop10Title: 'Cross-Country Hits Top 10', crossoverTop10Sub: 'Global hits',
+    genreChartTitle: 'Top 10 Genre Distribution', genreChartSub: 'Genre stats',
+    artistChartTitle: 'Top 12 Artists by Global Reach', artistChartSub: 'countries active',
+    globalChartTitle: '🌐 Global Charts Overview', globalTopTitle: 'US Top 100 Full List', globalTopSub: 'Full list',
+    countriesTitle: '🗺 Country Charts', countriesSub: 'Click a country for details',
+    compareTitle: '⚡ Country Comparison', compareSub: 'Select 2-4 countries to compare',
+    compareSelect: 'Select country...', compareBtn: 'Compare',
+    commonSongs: 'Common Songs', commonArtist: 'Common Artists',
+    uniqueSongs: 'Unique Songs', commonGenre: 'Common Genres',
+    noData: 'No data yet', clickFetch: 'Click to fetch and load',
+    crossoverTitle: '🔥 Cross-Country Hits Top 50', crossoverSub: 'Most countries active',
+    distribution: 'Country Distribution', similarity: 'Regional Similarity', releaseTrend: 'Release Year Trend',
+    searchTitle: '🔍 Song / Artist Global Heat Search', searchSub: 'iTunes Search',
+    searchPlaceholder: 'Search song or artist, e.g. Taylor Swift, Anti-Hero...',
+    searchTypeSong: 'Song', searchTypeArtist: 'Artist', searchBtn: 'Search',
+    searchResults: 'Search Results', searchNoResult: 'No results, try different keywords',
+    searchResultsNum: ' results',
+    globalHeat: 'Loaded Country Rankings', crossGlobalHeat: 'Full Cross-Country Heat',
+    noSongFound: 'Loaded', noArtistFound: 'Loaded', noArtistFound2: 'country charts show no songs by this artist',
+    noArtistFound3: 'Fetch more data first',
+    insightsTitle: '💡 Data Insights', insightsSub: 'Smart analysis based on loaded data',
+    countriesLabel2: '', songsLabel2: '',
+    fetchData: 'Load Data', refreshing: 'Refresh', fetchingBtn: 'Loading...',
+    countries: ' countries', entries: ' entries',
+    // Country detail
+    cdSongs: ' songs', cdRegion: 'Region', cdGenre: 'Top Genre', cdGenreDist: 'Genre Distribution',
+    cdCrossSongs: '🔥 Cross-Country Hits (in this country)', cdNoCross: 'No cross-country data',
+    cdSong: 'Song', cdCrossCol: 'Cross',
+    // Crossover
+    xoCountrysChart: ' countries', xoCountryOnChart: 'countries',
+    // Compare
+    cpCommon: ' songs', cpNoCommon: 'No common songs found', cpUnique: ' only',
+    // Insights
+    insCrossCount: 'Cross-country songs', insSimPct: 'Similarity %', insArtistCount: 'Countries active',
+    insDiversity: ' types', insDaysAgo: 'd ago', insToday: 'Today', insRelease: 'Released',
+    insNoRecent: 'No recent data', insSongCount: ' songs',
+    // Search
+    srSearching: 'Searching...', srCalling: 'Calling iTunes Search API...',
+    srFound: 'Found', srResults: ' results', srNoResult: 'No results, try different keywords',
+    srArtist: 'Artist', srUnknownGenre: 'Unknown genre', srSongRelease: 'Released',
+    srOpenApple: 'Open in Apple Music', srViewApple: 'View on Apple Music →',
+    srCountryOnChart: ' countries', srRecords: ' records', srCountryDetail: '🌍 Chart Details by Country',
+    srChartIn: ' country charts — no songs by this artist found', srNotInCharts: ' country charts — song not found',
+    srFetchMore: 'Fetch more country data, or this song may not be in their Top charts',
+    srNoData: 'No data yet', srClickFetch: 'Click to fetch and load', srWaiting: 'Waiting for data',
+    srSelectCountry: 'Select a country', srSelectCountryDesc: 'Click a country above to view its chart',
+    srLoadToShow: 'Load data to view', srLoadToGen: 'Load data to generate',
+    // Region tabs
+    rtAll: 'All', rtAsia: 'Asia', rtEurope: 'Europe', rtNA: 'N. America',
+    rtLatam: 'Latam/S. America', rtAfrica: 'Africa', rtME: 'Middle East',
+    // Map
+    mapCrossSong: 'Cross-country songs', mapTop3: 'Top 3', mapLoadFail: '🌍 Map data failed to load, check your connection',
+    // File protocol warning
+    fileWarning: '⚠️ Please open via HTTP server (file:// protocol cannot fetch data), or double-click start.command',
+  }
+};
+
+let currentLang = localStorage.getItem('apple-charts-lang') || 'zh';
+let T = (key) => I18N[currentLang][key] || key;
+
+function toggleLang() {
+  currentLang = currentLang === 'zh' ? 'en' : 'zh';
+  localStorage.setItem('apple-charts-lang', currentLang);
+  applyLang();
+}
+
+function applyLang() {
+  document.getElementById('lang-zh').classList.toggle('active', currentLang === 'zh');
+  document.getElementById('lang-en').classList.toggle('active', currentLang === 'en');
+
+  // Helper to safely set text
+  const setT = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+
+  // Header & buttons
+  setT('title-text', T('title'));
+  setT('last-update', T('subtitle'));
+  setT('btn-text', chartData && Object.keys(chartData).length > 0 ? T('refreshing') : T('fetchData'));
+  setT('progress-text', T('fetching') + '...');
+
+  // Select options
+  const lim = document.getElementById('fetch-limit-select');
+  if (lim) { lim.options[0].textContent = T('limit25'); lim.options[1].textContent = T('limit50'); lim.options[2].textContent = T('limit100'); }
+  const reg = document.getElementById('region-filter-select');
+  if (reg) { reg.options[0].textContent = T('regionKey20'); reg.options[1].textContent = T('regionAsia'); reg.options[2].textContent = T('regionEurope'); reg.options[3].textContent = T('regionAmericas'); reg.options[4].textContent = T('regionAfrica'); reg.options[5].textContent = T('regionAll'); }
+
+  // Stats
+  const stats = [
+    ['stat-countries-label', T('countriesLabel')], ['stat-songs-label', T('songsLabel')],
+    ['stat-crossover-label', T('crossoverLabel')], ['stat-artist-label', T('artistLabel')], ['stat-genre-label', T('genreLabel')]
+  ];
+  stats.forEach(([id, text]) => setT(id, text));
+  setT('stat-countries-sub', T('countriesSub'));
+  setT('stat-songs-sub', T('songsSub'));
+  setT('stat-crossover-sub', T('crossoverSub'));
+  setT('stat-artist-sub', T('artistSub'));
+  setT('stat-genre-sub', T('genreSub'));
+
+  // Tabs
+  const tabBtns = document.querySelectorAll('.tab');
+  const tabTexts = [T('tabOverview'),T('tabGlobal'),T('tabCountries'),T('tabCompare'),T('tabCrossover'),T('tabSearch'),T('tabInsights')];
+  tabBtns.forEach((btn, i) => { if (tabTexts[i]) btn.textContent = tabTexts[i]; });
+
+  // Overview panel
+  setT('ov-map-title', '🌍 ' + T('worldMapTitle'));
+  setT('ov-map-badge', T('mapSubtitle'));
+  setT('ov-map-legend', '■ ' + T('mapLegend'));
+  setT('ov-map-click', '· ' + T('mapClick'));
+  setT('ov-crossover-title', '🔥 ' + T('crossoverTop10Title'));
+  setT('ov-crossover-badge', T('crossoverTop10Sub'));
+  setT('ov-genre-title', '📈 ' + T('genreChartTitle'));
+  setT('ov-genre-badge', T('genreChartSub'));
+  setT('ov-artist-title', '🎤 ' + T('artistChartTitle'));
+  setT('ov-artist-badge', T('artistChartSub'));
+
+  // Global panel
+  setT('gl-us-title', '🇺🇸 ' + T('globalTopTitle'));
+  setT('gl-rss-badge', 'iTunes RSS');
+  setT('gl-th-song', T('cdSong'));
+  setT('gl-th-genre', T('cdGenreDist').split(' ')[0] || 'Genre');
+  setT('gl-th-cross', T('cdCrossCol'));
+  setT('gl-loading', T('srLoadToShow'));
+  setT('gl-overview-title', '📋 ' + T('globalTopSub'));
+  setT('gl-waiting', T('srWaiting'));
+
+  // Countries panel
+  setT('ct-select-title', T('countriesTitle'));
+  setT('ct-sel-country', T('srSelectCountry'));
+  setT('ct-sel-desc', T('srSelectCountryDesc'));
+
+  // Region tabs
+  const rtIds = ['rtAll','rtAsia','rtEurope','rtNA','rtLatam','rtAfrica','rtME'];
+  const rtTexts = [T('rtAll'),T('rtAsia'),T('rtEurope'),T('rtNA'),T('rtLatam'),T('rtAfrica'),T('rtME')];
+  const rtBtns = document.querySelectorAll('.region-tab');
+  rtBtns.forEach((btn, i) => { if (rtTexts[i]) btn.textContent = rtTexts[i]; });
+
+  // Compare panel
+  setT('cp-title', '⚡ ' + T('compareTitle'));
+  setT('cp-vs', T('compareTitle').split(' ')[0] || 'Compare');
+  setT('cp-opt-c', '+ ' + T('cpUnique').replace(' only','') + ' 3');
+  setT('cp-opt-d', '+ ' + T('cpUnique').replace(' only','') + ' 4');
+  setT('cp-common-title', '📊 ' + T('commonSongs'));
+  setT('cp-radar-title', '🎸 ' + T('commonGenre'));
+  setT('cp-unique-title', '🏆 ' + T('uniqueSongs'));
+
+  // Crossover panel
+  setT('xo-title', '🔥 ' + T('crossoverTitle'));
+  setT('xo-badge', T('crossoverSub'));
+  setT('xo-dist-title', '📊 ' + T('distribution'));
+  setT('xo-sim-title', '🌏 ' + T('similarity'));
+  setT('xo-rel-title', '📅 ' + T('releaseTrend'));
+
+  // Search panel
+  setT('sr-title', '🔍 ' + T('searchTitle'));
+  setT('sr-badge', T('searchSub'));
+  const si = document.getElementById('search-input');
+  if (si) si.placeholder = T('searchPlaceholder');
+  const st = document.getElementById('search-type');
+  if (st) { st.options[0].textContent = '🎵 ' + T('searchTypeSong'); st.options[1].textContent = '🎤 ' + T('searchTypeArtist'); }
+  const sb = document.getElementById('search-btn');
+  if (sb) sb.textContent = T('searchBtn');
+
+  // Insights panel
+  setT('ins-title', '💡 ' + T('insightsTitle'));
+  setT('ins-badge', T('insightsSub'));
+  setT('ins-heat-title', '🔥 ' + T('crossoverSub'));
+  setT('ins-div-title', '🎵 ' + T('genreChartSub'));
+  setT('ins-new-title', '🆕 ' + T('releaseTrend'));
+  setT('ins-30d-badge', '30 ' + T('insDaysAgo').replace('d ago',''));
+  setT('ins-region-title', '🌐 ' + T('mapSubtitle'));
+  setT('ins-loaded-badge', T('loaded'));
+
+  // Empty states
+  setT('es-nodata', T('srNoData'));
+  setT('es-clickfetch', T('srClickFetch'));
+
+  // Update global last-update if data loaded
+  if (Object.keys(chartData).length > 0) {
+    document.getElementById('last-update').textContent = T('loaded') + ' ' + Object.keys(chartData).length + ' ' + T('countriesLabel2') + ' · ' + T('updated') + ' ' + new Date().toLocaleString(currentLang === 'zh' ? 'zh-CN' : 'en-US');
+  }
+
+  // Re-render dynamic content with translated country/region names
+  renderChips(currentRegionFilter);
+  // Re-render compare select options
+  renderCompareSelects();
+  // Re-render compare if panel visible and data loaded
+  const ca = document.getElementById('compare-a')?.value;
+  const cb = document.getElementById('compare-b')?.value;
+  if (ca && cb && chartData[ca] && chartData[cb]) renderCompare();
+  // Re-render country detail if visible
+  if (selectedCountry && chartData[selectedCountry]) showCountryDetail(selectedCountry);
+
+  // Update page title
+  document.title = T('title');
+}
+
+const COUNTRIES = {
+  // --- 亚太 ---
+  us: { name:'美国', en:'United States', flag:'🇺🇸', region:'北美', regionEn:'North America' },
+  ca: { name:'加拿大', en:'Canada', flag:'🇨🇦', region:'北美', regionEn:'North America' },
+  gb: { name:'英国', en:'United Kingdom', flag:'🇬🇧', region:'欧洲', regionEn:'Europe' },
+  au: { name:'澳大利亚', en:'Australia', flag:'🇦🇺', region:'亚太', regionEn:'Asia Pacific' },
+  jp: { name:'日本', en:'Japan', flag:'🇯🇵', region:'亚太', regionEn:'Asia Pacific' },
+  kr: { name:'韩国', en:'South Korea', flag:'🇰🇷', region:'亚太', regionEn:'Asia Pacific' },
+  cn: { name:'中国', en:'China', flag:'🇨🇳', region:'亚太', regionEn:'Asia Pacific' },
+  hk: { name:'香港', en:'Hong Kong', flag:'🇭🇰', region:'亚太', regionEn:'Asia Pacific' },
+  tw: { name:'台湾', en:'Taiwan', flag:'🇹🇼', region:'亚太', regionEn:'Asia Pacific' },
+  sg: { name:'新加坡', en:'Singapore', flag:'🇸🇬', region:'亚太', regionEn:'Asia Pacific' },
+  my: { name:'马来西亚', en:'Malaysia', flag:'🇲🇾', region:'亚太', regionEn:'Asia Pacific' },
+  ph: { name:'菲律宾', en:'Philippines', flag:'🇵🇭', region:'亚太', regionEn:'Asia Pacific' },
+  id: { name:'印度尼西亚', en:'Indonesia', flag:'🇮🇩', region:'亚太', regionEn:'Asia Pacific' },
+  th: { name:'泰国', en:'Thailand', flag:'🇹🇭', region:'亚太', regionEn:'Asia Pacific' },
+  vn: { name:'越南', en:'Vietnam', flag:'🇻🇳', region:'亚太', regionEn:'Asia Pacific' },
+  in: { name:'印度', en:'India', flag:'🇮🇳', region:'亚太', regionEn:'Asia Pacific' },
+  nz: { name:'新西兰', en:'New Zealand', flag:'🇳🇿', region:'亚太', regionEn:'Asia Pacific' },
+  mo: { name:'澳门', en:'Macau', flag:'🇲🇴', region:'亚太', regionEn:'Asia Pacific' },
+  kh: { name:'柬埔寨', en:'Cambodia', flag:'🇰🇭', region:'亚太', regionEn:'Asia Pacific' },
+  mm: { name:'缅甸', en:'Myanmar', flag:'🇲🇲', region:'亚太', regionEn:'Asia Pacific' },
+  bn: { name:'文莱', en:'Brunei', flag:'🇧🇳', region:'亚太', regionEn:'Asia Pacific' },
+  la: { name:'老挝', en:'Laos', flag:'🇱🇦', region:'亚太', regionEn:'Asia Pacific' },
+  lk: { name:'斯里兰卡', en:'Sri Lanka', flag:'🇱🇰', region:'亚太', regionEn:'Asia Pacific' },
+  np: { name:'尼泊尔', en:'Nepal', flag:'🇳🇵', region:'亚太', regionEn:'Asia Pacific' },
+  bt: { name:'不丹', en:'Bhutan', flag:'🇧🇹', region:'亚太', regionEn:'Asia Pacific' },
+  mn: { name:'蒙古', en:'Mongolia', flag:'🇲🇳', region:'亚太', regionEn:'Asia Pacific' },
+  fj: { name:'斐济', en:'Fiji', flag:'🇫🇯', region:'亚太', regionEn:'Asia Pacific' },
+  pg: { name:'巴布亚新几内亚', en:'Papua New Guinea', flag:'🇵🇬', region:'亚太', regionEn:'Asia Pacific' },
+  mv: { name:'马尔代夫', en:'Maldives', flag:'🇲🇻', region:'亚太', regionEn:'Asia Pacific' },
+  // --- 欧洲 ---
+  de: { name:'德国', en:'Germany', flag:'🇩🇪', region:'欧洲', regionEn:'Europe' },
+  fr: { name:'法国', en:'France', flag:'🇫🇷', region:'欧洲', regionEn:'Europe' },
+  it: { name:'意大利', en:'Italy', flag:'🇮🇹', region:'欧洲', regionEn:'Europe' },
+  es: { name:'西班牙', en:'Spain', flag:'🇪🇸', region:'欧洲', regionEn:'Europe' },
+  nl: { name:'荷兰', en:'Netherlands', flag:'🇳🇱', region:'欧洲', regionEn:'Europe' },
+  se: { name:'瑞典', en:'Sweden', flag:'🇸🇪', region:'欧洲', regionEn:'Europe' },
+  no: { name:'挪威', en:'Norway', flag:'🇳🇴', region:'欧洲', regionEn:'Europe' },
+  dk: { name:'丹麦', en:'Denmark', flag:'🇩🇰', region:'欧洲', regionEn:'Europe' },
+  fi: { name:'芬兰', en:'Finland', flag:'🇫🇮', region:'欧洲', regionEn:'Europe' },
+  pl: { name:'波兰', en:'Poland', flag:'🇵🇱', region:'欧洲', regionEn:'Europe' },
+  pt: { name:'葡萄牙', en:'Portugal', flag:'🇵🇹', region:'欧洲', regionEn:'Europe' },
+  be: { name:'比利时', en:'Belgium', flag:'🇧🇪', region:'欧洲', regionEn:'Europe' },
+  ch: { name:'瑞士', en:'Switzerland', flag:'🇨🇭', region:'欧洲', regionEn:'Europe' },
+  at: { name:'奥地利', en:'Austria', flag:'🇦🇹', region:'欧洲', regionEn:'Europe' },
+  ie: { name:'爱尔兰', en:'Ireland', flag:'🇮🇪', region:'欧洲', regionEn:'Europe' },
+  ru: { name:'俄罗斯', en:'Russia', flag:'🇷🇺', region:'欧洲', regionEn:'Europe' },
+  tr: { name:'土耳其', en:'Turkey', flag:'🇹🇷', region:'欧洲', regionEn:'Europe' },
+  ro: { name:'罗马尼亚', en:'Romania', flag:'🇷🇴', region:'欧洲', regionEn:'Europe' },
+  hu: { name:'匈牙利', en:'Hungary', flag:'🇭🇺', region:'欧洲', regionEn:'Europe' },
+  cz: { name:'捷克', en:'Czech Republic', flag:'🇨🇿', region:'欧洲', regionEn:'Europe' },
+  gr: { name:'希腊', en:'Greece', flag:'🇬🇷', region:'欧洲', regionEn:'Europe' },
+  bg: { name:'保加利亚', en:'Bulgaria', flag:'🇧🇬', region:'欧洲', regionEn:'Europe' },
+  sk: { name:'斯洛伐克', en:'Slovakia', flag:'🇸🇰', region:'欧洲', regionEn:'Europe' },
+  hr: { name:'克罗地亚', en:'Croatia', flag:'🇭🇷', region:'欧洲', regionEn:'Europe' },
+  ua: { name:'乌克兰', en:'Ukraine', flag:'🇺🇦', region:'欧洲', regionEn:'Europe' },
+  lt: { name:'立陶宛', en:'Lithuania', flag:'🇱🇹', region:'欧洲', regionEn:'Europe' },
+  lv: { name:'拉脱维亚', en:'Latvia', flag:'🇱🇻', region:'欧洲', regionEn:'Europe' },
+  ee: { name:'爱沙尼亚', en:'Estonia', flag:'🇪🇪', region:'欧洲', regionEn:'Europe' },
+  si: { name:'斯洛文尼亚', en:'Slovenia', flag:'🇸🇮', region:'欧洲', regionEn:'Europe' },
+  rs: { name:'塞尔维亚', en:'Serbia', flag:'🇷🇸', region:'欧洲', regionEn:'Europe' },
+  mk: { name:'北马其顿', en:'North Macedonia', flag:'🇲🇰', region:'欧洲', regionEn:'Europe' },
+  is: { name:'冰岛', en:'Iceland', flag:'🇮🇸', region:'欧洲', regionEn:'Europe' },
+  lu: { name:'卢森堡', en:'Luxembourg', flag:'🇱🇺', region:'欧洲', regionEn:'Europe' },
+  cy: { name:'塞浦路斯', en:'Cyprus', flag:'🇨🇾', region:'欧洲', regionEn:'Europe' },
+  mt: { name:'马耳他', en:'Malta', flag:'🇲🇹', region:'欧洲', regionEn:'Europe' },
+  by: { name:'白俄罗斯', en:'Belarus', flag:'🇧🇾', region:'欧洲', regionEn:'Europe' },
+  md: { name:'摩尔多瓦', en:'Moldova', flag:'🇲🇩', region:'欧洲', regionEn:'Europe' },
+  am: { name:'亚美尼亚', en:'Armenia', flag:'🇦🇲', region:'欧洲', regionEn:'Europe' },
+  az: { name:'阿塞拜疆', en:'Azerbaijan', flag:'🇦🇿', region:'欧洲', regionEn:'Europe' },
+  kz: { name:'哈萨克斯坦', en:'Kazakhstan', flag:'🇰🇿', region:'欧洲', regionEn:'Europe' },
+  kg: { name:'吉尔吉斯斯坦', en:'Kyrgyzstan', flag:'🇰🇬', region:'欧洲', regionEn:'Europe' },
+  tj: { name:'塔吉克斯坦', en:'Tajikistan', flag:'🇹🇯', region:'欧洲', regionEn:'Europe' },
+  tm: { name:'土库曼斯坦', en:'Turkmenistan', flag:'🇹🇲', region:'欧洲', regionEn:'Europe' },
+  uz: { name:'乌兹别克斯坦', en:'Uzbekistan', flag:'🇺🇿', region:'欧洲', regionEn:'Europe' },
+  // --- 拉美 ---
+  mx: { name:'墨西哥', en:'Mexico', flag:'🇲🇽', region:'拉美', regionEn:'Latin America' },
+  br: { name:'巴西', en:'Brazil', flag:'🇧🇷', region:'拉美', regionEn:'Latin America' },
+  ar: { name:'阿根廷', en:'Argentina', flag:'🇦🇷', region:'拉美', regionEn:'Latin America' },
+  co: { name:'哥伦比亚', en:'Colombia', flag:'🇨🇴', region:'拉美', regionEn:'Latin America' },
+  cl: { name:'智利', en:'Chile', flag:'🇨🇱', region:'拉美', regionEn:'Latin America' },
+  pe: { name:'秘鲁', en:'Peru', flag:'🇵🇪', region:'拉美', regionEn:'Latin America' },
+  ve: { name:'委内瑞拉', en:'Venezuela', flag:'🇻🇪', region:'拉美', regionEn:'Latin America' },
+  ec: { name:'厄瓜多尔', en:'Ecuador', flag:'🇪🇨', region:'拉美', regionEn:'Latin America' },
+  bo: { name:'玻利维亚', en:'Bolivia', flag:'🇧🇴', region:'拉美', regionEn:'Latin America' },
+  uy: { name:'乌拉圭', en:'Uruguay', flag:'🇺🇾', region:'拉美', regionEn:'Latin America' },
+  py: { name:'巴拉圭', en:'Paraguay', flag:'🇵🇾', region:'拉美', regionEn:'Latin America' },
+  cr: { name:'哥斯达黎加', en:'Costa Rica', flag:'🇨🇷', region:'拉美', regionEn:'Latin America' },
+  gt: { name:'危地马拉', en:'Guatemala', flag:'🇬🇹', region:'拉美', regionEn:'Latin America' },
+  hn: { name:'洪都拉斯', en:'Honduras', flag:'🇭🇳', region:'拉美', regionEn:'Latin America' },
+  sv: { name:'萨尔瓦多', en:'El Salvador', flag:'🇸🇻', region:'拉美', regionEn:'Latin America' },
+  ni: { name:'尼加拉瓜', en:'Nicaragua', flag:'🇳🇮', region:'拉美', regionEn:'Latin America' },
+  pa: { name:'巴拿马', en:'Panama', flag:'🇵🇦', region:'拉美', regionEn:'Latin America' },
+  do: { name:'多明尼加', en:'Dominican Republic', flag:'🇩🇴', region:'拉美', regionEn:'Latin America' },
+  jm: { name:'牙买加', en:'Jamaica', flag:'🇯🇲', region:'拉美', regionEn:'Latin America' },
+  tt: { name:'特立尼达和多巴哥', en:'Trinidad & Tobago', flag:'🇹🇹', region:'拉美', regionEn:'Latin America' },
+  bb: { name:'巴巴多斯', en:'Barbados', flag:'🇧🇧', region:'拉美', regionEn:'Latin America' },
+  bs: { name:'巴哈马', en:'Bahamas', flag:'🇧🇸', region:'拉美', regionEn:'Latin America' },
+  bz: { name:'伯利兹', en:'Belize', flag:'🇧🇿', region:'拉美', regionEn:'Latin America' },
+  gy: { name:'圭亚那', en:'Guyana', flag:'🇬🇾', region:'拉美', regionEn:'Latin America' },
+  sr: { name:'苏里南', en:'Suriname', flag:'🇸🇷', region:'拉美', regionEn:'Latin America' },
+  // --- 中东 ---
+  sa: { name:'沙特阿拉伯', en:'Saudi Arabia', flag:'🇸🇦', region:'中东', regionEn:'Middle East' },
+  ae: { name:'阿联酋', en:'UAE', flag:'🇦🇪', region:'中东', regionEn:'Middle East' },
+  il: { name:'以色列', en:'Israel', flag:'🇮🇱', region:'中东', regionEn:'Middle East' },
+  eg: { name:'埃及', en:'Egypt', flag:'🇪🇬', region:'中东', regionEn:'Middle East' },
+  jo: { name:'约旦', en:'Jordan', flag:'🇯🇴', region:'中东', regionEn:'Middle East' },
+  lb: { name:'黎巴嫩', en:'Lebanon', flag:'🇱🇧', region:'中东', regionEn:'Middle East' },
+  kw: { name:'科威特', en:'Kuwait', flag:'🇰🇼', region:'中东', regionEn:'Middle East' },
+  qa: { name:'卡塔尔', en:'Qatar', flag:'🇶🇦', region:'中东', regionEn:'Middle East' },
+  bh: { name:'巴林', en:'Bahrain', flag:'🇧🇭', region:'中东', regionEn:'Middle East' },
+  om: { name:'阿曼', en:'Oman', flag:'🇴🇲', region:'中东', regionEn:'Middle East' },
+  // --- 非洲 ---
+  za: { name:'南非', en:'South Africa', flag:'🇿🇦', region:'非洲', regionEn:'Africa' },
+  ng: { name:'尼日利亚', en:'Nigeria', flag:'🇳🇬', region:'非洲', regionEn:'Africa' },
+  ke: { name:'肯尼亚', en:'Kenya', flag:'🇰🇪', region:'非洲', regionEn:'Africa' },
+  gh: { name:'加纳', en:'Ghana', flag:'🇬🇭', region:'非洲', regionEn:'Africa' },
+  tz: { name:'坦桑尼亚', en:'Tanzania', flag:'🇹🇿', region:'非洲', regionEn:'Africa' },
+  ug: { name:'乌干达', en:'Uganda', flag:'🇺🇬', region:'非洲', regionEn:'Africa' },
+  sn: { name:'塞内加尔', en:'Senegal', flag:'🇸🇳', region:'非洲', regionEn:'Africa' },
+  cm: { name:'喀麦隆', en:'Cameroon', flag:'🇨🇲', region:'非洲', regionEn:'Africa' },
+  ci: { name:'科特迪瓦', en:"Cote d'Ivoire", flag:'🇨🇮', region:'非洲', regionEn:'Africa' },
+  dz: { name:'阿尔及利亚', en:'Algeria', flag:'🇩🇿', region:'非洲', regionEn:'Africa' },
+  tn: { name:'突尼斯', en:'Tunisia', flag:'🇹🇳', region:'非洲', regionEn:'Africa' },
+  ao: { name:'安哥拉', en:'Angola', flag:'🇦🇴', region:'非洲', regionEn:'Africa' },
+  mu: { name:'毛里求斯', en:'Mauritius', flag:'🇲🇺', region:'非洲', regionEn:'Africa' },
+  mg: { name:'马达加斯加', en:'Madagascar', flag:'🇲🇬', region:'非洲', regionEn:'Africa' },
+  mz: { name:'莫桑比克', en:'Mozambique', flag:'🇲🇿', region:'非洲', regionEn:'Africa' },
+  na: { name:'纳米比亚', en:'Namibia', flag:'🇳🇦', region:'非洲', regionEn:'Africa' },
+  bw: { name:'博茨瓦纳', en:'Botswana', flag:'🇧🇼', region:'非洲', regionEn:'Africa' },
+};
+
+// Country name & region helpers (language-aware)
+function CName(code) { const c = COUNTRIES[code]; return c ? (currentLang==='en' ? c.en : c.name) : code; }
+function CRegion(code) { const c = COUNTRIES[code]; return c ? (currentLang==='en' ? c.regionEn : c.region) : ''; }
+function CRegionGroup(zhName) { const m = {'北美':'North America','亚太':'Asia Pacific','欧洲':'Europe','拉美':'Latin America','中东':'Middle East','非洲':'Africa','其他':'Other'}; return currentLang==='en' ? (m[zhName]||zhName) : zhName; }
+
+// ISO numeric codes for world map
+const MAP_ID = {
+  us:'840',gb:'826',jp:'392',cn:'156',kr:'410',au:'36',ca:'124',de:'276',fr:'250',br:'76',
+  mx:'484',in:'356',sg:'702',hk:'344',tw:'158',es:'724',it:'380',nl:'528',se:'752',no:'578',
+  dk:'208',fi:'246',pl:'616',pt:'620',be:'56',ch:'756',at:'40',ie:'372',ru:'643',tr:'792',
+  ro:'642',hu:'348',cz:'203',gr:'300',bg:'100',sk:'703',hr:'191',ua:'804',lt:'440',lv:'428',
+  ee:'233',si:'705',rs:'688',is:'352',by:'112',kz:'398',uz:'860',tm:'795',az:'031',am:'051',
+  sa:'682',ae:'784',il:'376',eg:'818',jo:'400',kw:'414',qa:'634',bh:'48',om:'512',
+  za:'710',ng:'566',ke:'404',gh:'288',tz:'834',ug:'800',sn:'686',dz:'012',
+  ar:'032',co:'170',cl:'152',pe:'604',ve:'862',ec:'218',bo:'68',uy:'858',
+  my:'458',ph:'608',id:'360',th:'764',vn:'704',nz:'554',lk:'144',np:'524',mn:'496',
+  ci:'384',cm:'120',cm:'120',tr:'792',
+};
+
+// Preset groups
+const PRESETS = {
+  key20: ['us','gb','jp','kr','cn','au','ca','de','fr','br','mx','in','sg','hk','tw','es','it','nl','se','no'],
+  asia:  ['jp','kr','cn','hk','tw','sg','my','ph','id','th','vn','in','nz','au','mo','kh','mm','bn','la','lk','np','mn'],
+  europe:['gb','de','fr','it','es','nl','se','no','dk','fi','pl','pt','be','ch','at','ie','ru','tr','ro','hu','cz','gr','bg','sk','hr','ua','lt','lv','ee','si','rs','is','lu','cy','mt','by','md','am','az'],
+  americas:['us','ca','mx','br','ar','co','cl','pe','ve','ec','bo','uy','py','cr','gt','hn','sv','ni','pa','do','jm','tt','bb','bs','bz','gy','sr'],
+  africa:['za','ng','ke','gh','tz','ug','sn','cm','ci','dz','tn','ao','mu','mg','mz','na','bw','eg','sa','ae','il','jo','kw','qa','bh','om'],
+  all: Object.keys(COUNTRIES)
+};
+
+let fetchTarget = PRESETS.key20.slice(); // default
+// Chart theme helpers — reads CSS variables for theme-aware colors
+function cssVar(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+function chartGridColor() { return cssVar('--grid-line') || 'rgba(0,0,0,0.06)'; }
+function chartTickColor() { return cssVar('--text2') || '#6e6e73'; }
+function chartTitleColor() { return cssVar('--text3') || '#aeaeb2'; }
+function chartLabelColor() { return cssVar('--text') || '#1d1d1f'; }
+
+let chartData = {};
+let allCharts = {};
+let selectedCountry = null;
+let currentRegionFilter = 'all';
+
+// Charts instances
+let genreChart, artistChart, compareChart, crossoverChart, similarityChart, heatrankChart, releaseChart, searchSongChart, searchArtistChart;
+
+// ============================================================
+// REGION PRESET CHANGE
+// ============================================================
+function onRegionPresetChange() {
+  const val = document.getElementById('region-filter-select').value;
+  fetchTarget = (PRESETS[val] || PRESETS.key20).slice();
+}
+
+// ============================================================
+// FETCH  — concurrent batch of 5
+// ============================================================
+async function fetchCountry(code) {
+  const limit = document.getElementById('fetch-limit-select').value;
+  const url = `https://itunes.apple.com/${code}/rss/topsongs/limit=${limit}/json`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    console.log(`[fetchCountry] Fetching ${code}...`);
+    const res = await fetch(url, { signal: controller.signal });
+    clearTimeout(timer);
+    if (!res.ok) { console.warn(`[fetchCountry] ${code} HTTP ${res.status}`); return null; }
+    const data = await res.json();
+    // Handle entry being either an array (normal) or a single object (some regions with 1 result)
+    let entry = data.feed?.entry;
+    if (!entry) { console.warn(`[fetchCountry] ${code} no entry`); return []; }
+    if (!Array.isArray(entry)) entry = [entry];
+    console.log(`[fetchCountry] ${code} OK, ${entry.length} songs`);
+    return entry.map((e, i) => ({
+      rank: i + 1,
+      title: e['im:name']?.label || '',
+      artist: e['im:artist']?.label || '',
+      genre: e.category?.attributes?.term || 'Other',
+      image: (Array.isArray(e['im:image']) ? (e['im:image'][2]?.label || e['im:image'][0]?.label) : '') || '',
+      id: e.id?.attributes?.['im:id'] || '',
+      releaseDate: e['im:releaseDate']?.label || '',
+      url: (Array.isArray(e.link) ? e.link[0]?.attributes?.href : e.link?.attributes?.href) || ''
+    }));
+  } catch(e) {
+    clearTimeout(timer);
+    console.warn(`[fetchCountry] ${code} error:`, e.message);
+    return null;
+  }
+}
+
+async function fetchAllData() {
+  try {
+  if (location.protocol === 'file:') {
+    showToast(T('fileWarning'));
+    return;
+  }
+  const btn = document.getElementById('fetch-btn');
+  btn.disabled = true;
+  document.getElementById('btn-icon').classList.add('spin');
+  document.getElementById('btn-text').textContent = T('fetchingBtn');
+  document.getElementById('fetch-progress').classList.add('active');
+
+  const codes = fetchTarget;
+  let loaded = 0, failed = 0;
+  const BATCH = 6; // concurrent requests
+
+  for (let i = 0; i < codes.length; i += BATCH) {
+    const batch = codes.slice(i, i + BATCH);
+    document.getElementById('progress-text').textContent =
+      T('fetching') + ` ${batch.map(c => COUNTRIES[c]?.flag || c).join(' ')} ...`;
+    document.getElementById('progress-count').textContent = `${Math.min(i + BATCH, codes.length)} / ${codes.length}`;
+    document.getElementById('progress-fill').style.width = (i / codes.length * 100) + '%';
+
+    const results = await Promise.all(batch.map(c => fetchCountry(c)));
+    results.forEach((songs, j) => {
+      if (songs) { chartData[batch[j]] = songs; loaded++; }
+      else failed++;
+    });
+  }
+
+  document.getElementById('progress-fill').style.width = '100%';
+  document.getElementById('progress-text').textContent = T('processing');
+  await new Promise(r => setTimeout(r, 300));
+  document.getElementById('fetch-progress').classList.remove('active');
+
+  btn.disabled = false;
+  document.getElementById('btn-icon').classList.remove('spin');
+  document.getElementById('btn-text').textContent = T('refreshing');
+  const now = new Date().toLocaleString(currentLang === 'zh' ? 'zh-CN' : 'en-US');
+  document.getElementById('last-update').textContent = `${T('loaded')} ${Object.keys(chartData).length} ${T('countriesLabel2')} · ${T('updated')} ${now}`;
+
+  processAndRender();
+  const failMsg = failed > 0 ? ` (${failed} failed)` : '';
+  showToast(`✅ ${Object.keys(chartData).length} ${T('countriesLabel2')} loaded${failMsg}`);
+  } catch(e) {
+    showToast('❌ Error: ' + e.message);
+    document.getElementById('fetch-btn').disabled = false;
+    document.getElementById('btn-icon').classList.remove('spin');
+    document.getElementById('btn-text').textContent = T('fetchData');
+    document.getElementById('fetch-progress').classList.remove('active');
+  }
+}
+
+// ============================================================
+// PROCESS
+// ============================================================
+function processAndRender() {
+  const codes = Object.keys(chartData);
+  const allSongs = new Set();
+  const crossoverMap = {};
+  const artistCount = {};
+  const genreTotal = {};
+
+  codes.forEach(code => {
+    chartData[code].forEach(s => {
+      const key = `${s.title}|||${s.artist}`;
+      allSongs.add(key);
+      if (!crossoverMap[key]) crossoverMap[key] = { song: s, countries: [] };
+      crossoverMap[key].countries.push(code);
+      const a = s.artist;
+      if (!artistCount[a]) artistCount[a] = new Set();
+      artistCount[a].add(code);
+    });
+    chartData[code].slice(0, 10).forEach(s => {
+      genreTotal[s.genre] = (genreTotal[s.genre] || 0) + 1;
+    });
+  });
+
+  const crossoverSongs = Object.values(crossoverMap).filter(x => x.countries.length > 1);
+  crossoverSongs.sort((a, b) => b.countries.length - a.countries.length);
+
+  const topArtist = Object.entries(artistCount).sort((a, b) => b[1].size - a[1].size)[0];
+  const topGenre = Object.entries(genreTotal).sort((a, b) => b[1] - a[1])[0];
+
+  document.getElementById('stat-countries').textContent = codes.length;
+  document.getElementById('stat-songs').textContent = allSongs.size;
+  document.getElementById('stat-crossover').textContent = crossoverSongs.length;
+  document.getElementById('stat-artist').textContent = topArtist ? topArtist[0].substring(0, 16) : '-';
+  document.getElementById('stat-genre').textContent = topGenre ? topGenre[0] : '-';
+  document.getElementById('summary-badge').textContent = codes.length + (currentLang === 'zh' ? ' 国' : ' countries');
+  document.getElementById('loaded-count-badge').textContent = `${T('loaded')} ${codes.length} ${T('countriesLabel2')}`;
+
+  allCharts = { crossoverMap, crossoverSongs, artistCount, genreTotal };
+
+  renderWorldMap();
+  renderGlobalTable();
+  renderCountrySummary();
+  populateCountryChips();
+  renderCrossoverPreview(crossoverSongs);
+  renderGenreChart();
+  renderArtistChart();
+  renderCompareSelects();
+  renderCrossoverPanel(crossoverSongs);
+  renderInsights(crossoverSongs, artistCount, genreTotal);
+}
+
+// ============================================================
+// WORLD MAP
+// ============================================================
+function renderWorldMap() {
+  const container = document.getElementById('world-map');
+  container.innerHTML = '';
+  const tooltip = document.getElementById('map-tooltip');
+
+  const scoreMap = {};
+  Object.keys(chartData).forEach(code => {
+    const id = MAP_ID[code];
+    if (id) {
+      const cross = Object.values(allCharts.crossoverMap).filter(x => x.countries.includes(code)).length;
+      scoreMap[id] = { code, cross };
+    }
+  });
+
+  const maxCross = Math.max(...Object.values(scoreMap).map(x => x.cross), 1);
+  const width = container.offsetWidth || 660;
+  const height = Math.round(width * 0.48);
+
+  const svg = d3.select(container).append('svg')
+    .attr('viewBox', `0 0 ${width} ${height}`)
+    .attr('width', '100%');
+
+  const proj = d3.geoNaturalEarth1().scale(width / 6.4).translate([width / 2, height / 2]);
+  const path = d3.geoPath(proj);
+
+  d3.json('https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json')
+    .then(world => {
+    svg.selectAll('path')
+      .data(topojson.feature(world, world.objects.countries).features)
+      .join('path')
+      .attr('d', path)
+      .attr('fill', d => {
+        const info = scoreMap[String(d.id)];
+        const noDataColor = getComputedStyle(document.documentElement).getPropertyValue('--grid-line2').trim() || 'rgba(0,0,0,0.04)';
+        if (!info) return noDataColor;
+        const t = info.cross / maxCross;
+        return `rgba(250,45,72,${0.12 + t * 0.78})`;
+      })
+      .attr('stroke', getComputedStyle(document.documentElement).getPropertyValue('--border').trim() || 'rgba(0,0,0,0.08)')
+      .attr('stroke-width', 0.4)
+      .on('mousemove', function(event, d) {
+        const info = scoreMap[String(d.id)];
+        if (info) {
+          const cnt = COUNTRIES[info.code];
+          const top3 = chartData[info.code]?.slice(0,3).map(s=>s.title).join('、') || '';
+          tooltip.style.display = 'block';
+          tooltip.style.left = (event.offsetX + 12) + 'px';
+          tooltip.style.top = (event.offsetY - 10) + 'px';
+          tooltip.innerHTML = `<strong>${cnt?.flag||''} ${CName(info.code)}</strong>
+            <div style="color:var(--text2);margin-top:3px">${currentLang==='zh'?'跨国歌曲':'Cross-over songs'}: ${info.cross}</div>
+            <div style="color:var(--text3);margin-top:2px;font-size:10px">Top 3: ${esc(top3)}</div>`;
+        }
+      })
+      .on('mouseleave', () => { tooltip.style.display = 'none'; })
+      .on('click', (_, d) => {
+        const info = scoreMap[String(d.id)];
+        if (info) { switchTabByName('countries'); showCountryDetail(info.code); }
+      });
+  }).catch(err => {
+    console.error('[renderWorldMap] Failed to load world data:', err);
+    container.innerHTML = '<div style="color:var(--text2);font-size:12px;padding:20px;text-align:center">🌍 地图数据加载失败，请检查网络连接</div>';
+  });
+}
+
+// ============================================================
+// GLOBAL TABLE
+// ============================================================
+function renderGlobalTable() {
+  if (!chartData['us']) return;
+  const tbody = document.getElementById('global-tbody');
+  tbody.innerHTML = chartData['us'].map(s => {
+    const crossCount = allCharts.crossoverMap[`${s.title}|||${s.artist}`]?.countries.length || 1;
+    const rankCls = s.rank===1?'gold':s.rank===2?'silver':s.rank===3?'bronze':'';
+    return `<tr>
+      <td><span class="rank-num ${rankCls}">${s.rank}</span></td>
+      <td>
+        <div class="song-info">
+          ${s.image?`<img class="song-cover" src="${s.image}" alt="" loading="lazy">`:'<div class="song-cover"></div>'}
+          <div><div class="song-title">${esc(s.title)}</div><div class="song-artist">${esc(s.artist)}</div></div>
+        </div>
+      </td>
+      <td><span class="genre-tag">${esc(s.genre)}</span></td>
+      <td><span class="${crossCount>5?'rc-hot':crossCount>1?'rc-up':'rc-same'}">${crossCount>1?crossCount+T('countriesLabel2'):'-'}</span></td>
+    </tr>`;
+  }).join('');
+}
+
+// ============================================================
+// COUNTRY SUMMARY
+// ============================================================
+function renderCountrySummary() {
+  const list = document.getElementById('country-summary-list');
+  list.innerHTML = Object.keys(chartData).map(code => {
+    const cnt = COUNTRIES[code];
+    const top1 = chartData[code][0];
+    return `<div style="display:flex;align-items:center;gap:9px;padding:7px 9px;background:var(--surface2);border-radius:7px;cursor:pointer"
+      onclick="switchTabByName('countries');showCountryDetail('${code}')">
+      <span style="font-size:18px">${cnt?.flag||'🌐'}</span>
+      <div style="flex:1;min-width:0">
+        <div style="font-size:11px;font-weight:500">${CName(code)}</div>
+        <div style="font-size:10px;color:var(--text2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">#1 ${esc(top1?.title||'')} · ${esc(top1?.artist||'')}</div>
+      </div>
+      <span style="font-size:10px;color:var(--text3)">${chartData[code].length}首</span>
+    </div>`;
+  }).join('');
+}
+
+// ============================================================
+// COUNTRY CHIPS
+// ============================================================
+function populateCountryChips() {
+  renderChips(currentRegionFilter);
+}
+
+const REGION_MAP = { all:'all', asia:'亚太', europe:'欧洲', namerica:'北美', latam:'拉美', africa:'非洲', mideast:'中东' };
+
+function filterByRegion(region, btn) {
+  currentRegionFilter = region;
+  document.querySelectorAll('.region-tab').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  renderChips(region);
+}
+
+function renderChips(region) {
+  const container = document.getElementById('country-chips');
+  const allCodes = Object.keys(COUNTRIES);
+  const zhRegion = REGION_MAP[region] || region;
+  const filtered = region === 'all' ? allCodes : allCodes.filter(c => COUNTRIES[c].region === zhRegion);
+  container.innerHTML = filtered.map(code => {
+    const cnt = COUNTRIES[code];
+    const hasData = !!chartData[code];
+    return `<div class="country-chip${selectedCountry===code?' selected':''}${!hasData?' no-data':''}"
+      onclick="${hasData ? `selectCountry('${code}')` : `showToast('⚠️ ${CName(code)} '+(currentLang==='zh'?'未加载，请先抓取数据':'not loaded, fetch data first'))`}">
+      ${cnt.flag} ${CName(code)}
+    </div>`;
+  }).join('');
+}
+
+function selectCountry(code) {
+  selectedCountry = code;
+  document.querySelectorAll('.country-chip').forEach(c => c.classList.remove('selected'));
+  event.currentTarget.classList.add('selected');
+  showCountryDetail(code);
+}
+
+// ============================================================
+// COUNTRY DETAIL
+// ============================================================
+function showCountryDetail(code) {
+  selectedCountry = code;
+  const cnt = COUNTRIES[code];
+  const songs = chartData[code];
+  if (!songs) return;
+  renderChips(currentRegionFilter);
+
+  const genreMap = {};
+  songs.forEach(s => { genreMap[s.genre] = (genreMap[s.genre] || 0) + 1; });
+  const genres = Object.entries(genreMap).sort((a,b) => b[1]-a[1]);
+
+  const crossSongs = (allCharts.crossoverSongs||[]).filter(x=>x.countries.includes(code)).slice(0,5);
+
+  document.getElementById('country-detail-panel').innerHTML = `
+    <div class="card">
+      <div style="display:flex;align-items:center;gap:12px;margin-bottom:14px">
+        <div style="width:46px;height:46px;border-radius:50%;background:var(--surface2);display:flex;align-items:center;justify-content:center;font-size:26px">${cnt?.flag||'🌐'}</div>
+        <div>
+          <div style="font-size:15px;font-weight:600">${CName(code)} Apple Music</div>
+          <div style="font-size:11px;color:var(--text2)">${songs.length} ${T('cdSongs')} · ${T('cdRegion')}: ${cnt?CRegion(code):'-'} · ${T('cdGenre')}: ${genres[0]?.[0]||'-'}</div>
+        </div>
+      </div>
+      <div class="detail-split">
+        <div class="table-scroll" style="max-height:500px">
+          <table class="rank-table">
+            <thead><tr><th style="width:36px">#</th><th>歌曲</th><th style="width:70px">流派</th><th style="width:60px">跨国</th></tr></thead>
+            <tbody>
+              ${songs.map(s => {
+                const cross = allCharts.crossoverMap?.[`${s.title}|||${s.artist}`]?.countries.length||1;
+                const rc = s.rank===1?'gold':s.rank===2?'silver':s.rank===3?'bronze':'';
+                return `<tr>
+                  <td><span class="rank-num ${rc}">${s.rank}</span></td>
+                  <td>
+                    <div class="song-info">
+                      ${s.image?`<img class="song-cover" src="${s.image}" alt="" loading="lazy">`:'<div class="song-cover"></div>'}
+                      <div><div class="song-title">${esc(s.title)}</div><div class="song-artist">${esc(s.artist)}</div></div>
+                    </div>
+                  </td>
+                  <td><span class="genre-tag">${esc(s.genre)}</span></td>
+                  <td><span class="${cross>5?'rc-hot':cross>1?'rc-up':'rc-same'}">${cross>1?cross+T('countriesLabel2'):'-'}</span></td>
+                </tr>`;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:10px">
+          <div style="background:var(--surface2);border-radius:8px;padding:13px">
+            <div style="font-size:11px;color:var(--text2);margin-bottom:9px">流派分布</div>
+            ${genres.slice(0,8).map(([g,c])=>`
+              <div style="display:flex;align-items:center;gap:7px;margin-bottom:5px">
+                <span style="font-size:11px;width:75px;color:var(--text2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(g)}</span>
+                <div style="flex:1;height:5px;background:var(--surface);border-radius:3px">
+                  <div style="height:100%;background:var(--accent);border-radius:3px;width:${Math.round(c/songs.length*100)}%"></div>
+                </div>
+                <span style="font-size:10px;color:var(--text3)">${c}</span>
+              </div>
+            `).join('')}
+          </div>
+          <div style="background:var(--surface2);border-radius:8px;padding:13px">
+            <div style="font-size:11px;color:var(--text2);margin-bottom:8px">🔥 跨国热歌（此国上榜）</div>
+            ${crossSongs.length ? crossSongs.map(x=>`
+              <div style="margin-bottom:7px">
+                <div style="font-size:11px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(x.song.title)}</div>
+                <div style="font-size:10px;color:var(--text2);margin-top:2px">${x.countries.map(c=>COUNTRIES[c]?.flag||c).join(' ')}</div>
+              </div>
+            `).join('') : '<div style="color:var(--text3);font-size:11px">暂无跨国数据</div>'}
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+// ============================================================
+// CROSSOVER PREVIEW
+// ============================================================
+function renderCrossoverPreview(songs) {
+  const c = document.getElementById('crossover-preview');
+  if (!songs.length) return;
+  c.innerHTML = songs.slice(0, 8).map(x => `
+    <div style="display:flex;align-items:center;gap:9px;padding:7px 0;border-bottom:1px solid var(--border)">
+      ${x.song.image?`<img style="width:34px;height:34px;border-radius:5px" src="${x.song.image}" alt="" loading="lazy">`:'<div style="width:34px;height:34px;border-radius:5px;background:var(--surface2)"></div>'}
+      <div style="flex:1;min-width:0">
+        <div style="font-size:11px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(x.song.title)}</div>
+        <div style="font-size:10px;color:var(--text2)">${esc(x.song.artist)}</div>
+        <div style="margin-top:2px">${x.countries.slice(0,8).map(c=>`<span style="font-size:10px">${COUNTRIES[c]?.flag||c}</span>`).join(' ')}${x.countries.length>8?`<span style="font-size:9px;color:var(--text3)">+${x.countries.length-8}</span>`:''}</div>
+      </div>
+      <div style="text-align:center;min-width:34px">
+        <div style="font-size:15px;font-weight:700;color:var(--accent2)">${x.countries.length}</div>
+        <div style="font-size:9px;color:var(--text3)">' + T('countriesLabel2') + '</div>
+      </div>
+    </div>
+  `).join('');
+}
+
+// ============================================================
+// GENRE CHART
+// ============================================================
+function renderGenreChart() {
+  const sorted = Object.entries(allCharts.genreTotal).sort((a,b)=>b[1]-a[1]).slice(0,12);
+  const colors = ['#fa2d48','#ff6b8a','#4a9eff','#a855f7','#1db954','#f59e0b','#38bdf8','#fb923c','#a3e635','#f472b6','#34d399','#c084fc'];
+  if (genreChart) genreChart.destroy();
+  genreChart = new Chart(document.getElementById('genre-chart'), {
+    type: 'bar',
+    data: {
+      labels: sorted.map(x=>x[0]),
+      datasets: [{ data: sorted.map(x=>x[1]), backgroundColor: colors.slice(0,sorted.length), borderRadius:5, borderSkipped:false }]
+    },
+    options: {
+      responsive:true, maintainAspectRatio:false,
+      plugins:{ legend:{ display:false } },
+      scales:{
+        x:{ grid:{color:chartGridColor()}, ticks:{color:chartTickColor(),font:{size:9},maxRotation:35} },
+        y:{ grid:{color:chartGridColor()}, ticks:{color:chartTickColor(),font:{size:9}} }
+      }
+    }
+  });
+}
+
+// ============================================================
+// ARTIST CHART
+// ============================================================
+function renderArtistChart() {
+  const entries = Object.entries(allCharts.artistCount)
+    .map(([a,c])=>[a,c.size]).sort((a,b)=>b[1]-a[1]).slice(0,12);
+  if (artistChart) artistChart.destroy();
+  artistChart = new Chart(document.getElementById('artist-chart'), {
+    type:'bar',
+    data:{
+      labels: entries.map(x=>x[0].length>15?x[0].substring(0,15)+'…':x[0]),
+      datasets:[{ data:entries.map(x=>x[1]), backgroundColor:'#a855f7', borderRadius:5, borderSkipped:false }]
+    },
+    options:{
+      indexAxis:'y', responsive:true, maintainAspectRatio:false,
+      plugins:{ legend:{ display:false } },
+      scales:{
+        x:{ grid:{color:chartGridColor()}, ticks:{color:chartTickColor(),font:{size:9}}, title:{display:true,text:T('insArtistCount'),color:chartTitleColor(),font:{size:9}} },
+        y:{ grid:{display:false}, ticks:{color:chartLabelColor(),font:{size:10}} }
+      }
+    }
+  });
+}
+
+// ============================================================
+// COMPARE
+// ============================================================
+function renderCompareSelects() {
+  const codes = Object.keys(chartData);
+  const makeOptions = (withEmpty) =>
+    (withEmpty?'<option value="">-</option>':'') +
+    codes.map(c=>`<option value="${c}">${COUNTRIES[c]?.flag||''} ${CName(c)}</option>`).join('');
+
+  document.getElementById('compare-a').innerHTML = makeOptions(false);
+  document.getElementById('compare-b').innerHTML = makeOptions(false);
+  document.getElementById('compare-c').innerHTML = makeOptions(true);
+  document.getElementById('compare-d').innerHTML = makeOptions(true);
+
+  if (codes.length >= 2) {
+    document.getElementById('compare-a').value = codes[0];
+    document.getElementById('compare-b').value = codes[1];
+    renderCompare();
+  }
+}
+
+function renderCompare() {
+  const ca = document.getElementById('compare-a').value;
+  const cb = document.getElementById('compare-b').value;
+  const cc = document.getElementById('compare-c').value;
+  const cd = document.getElementById('compare-d').value;
+  if (!ca||!cb||!chartData[ca]||!chartData[cb]) return;
+
+  const countries = [ca,cb,...(cc&&chartData[cc]?[cc]:[]),...(cd&&chartData[cd]?[cd]:[])];
+
+  // Update column headers
+  document.getElementById('ch-a').textContent = CName(ca);
+  document.getElementById('ch-b').textContent = CName(cb);
+  document.getElementById('ch-c').style.display = cc?'':'none';
+  document.getElementById('ch-c').textContent = cc?CName(cc):'';
+  document.getElementById('ch-d').style.display = cd?'':'none';
+  document.getElementById('ch-d').textContent = cd?CName(cd):'';
+
+  // Overlap
+  const sets = countries.map(c => new Set(chartData[c].map(s=>`${s.title}|||${s.artist}`)));
+  const overlap = [...sets[0]].filter(k => sets.slice(1).every(s => s.has(k)));
+  document.getElementById('overlap-badge').textContent = overlap.length + ' ' + T('songsLabel2');
+
+  document.getElementById('overlap-tbody').innerHTML = overlap.slice(0,30).map(key=>{
+    const [title, artist] = key.split('|||');
+    const ranks = countries.map(c => chartData[c].find(s=>s.title===title)?.rank||'-');
+    return `<tr>
+      <td>
+        <div style="font-size:11px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:140px">${esc(title)}</div>
+        <div style="font-size:10px;color:var(--text2)">${esc(artist)}</div>
+      </td>
+      ${ranks.map(r=>`<td style="text-align:center"><span class="rank-num ${r<=10?'gold':''}" style="font-size:12px">${r!=='-'?'#'+r:'-'}</span></td>`).join('')}
+      ${countries.length<4?`<td style="display:none"></td>`:''}${countries.length<3?`<td style="display:none"></td>`:''}
+    </tr>`;
+  }).join('') || '<tr><td colspan="5" style="text-align:center;padding:24px;color:var(--text2)">无共同上榜歌曲</td></tr>';
+
+  // Radar
+  const allGenres = ['Pop','Hip-Hop/Rap','R&B/Soul','Rock','Country','Electronic','K-Pop','Latin','Dance','Metal','Afrobeats','Reggaeton'];
+  const palette = ['#fa2d48','#4a9eff','#a855f7','#1db954'];
+
+  function profile(code) {
+    const map = {};
+    chartData[code].slice(0,50).forEach(s=>{ map[s.genre]=(map[s.genre]||0)+1; });
+    return allGenres.map(g=>Math.round((map[g]||0)/50*100));
+  }
+
+  if (compareChart) compareChart.destroy();
+  compareChart = new Chart(document.getElementById('compare-chart'), {
+    type:'radar',
+    data:{
+      labels: allGenres,
+      datasets: countries.map((code,i)=>({
+        label: CName(code),
+        data: profile(code),
+        borderColor: palette[i],
+        backgroundColor: palette[i].replace(')',',0.08)').replace('rgb','rgba'),
+        pointBackgroundColor: palette[i],
+        pointRadius: 3
+      }))
+    },
+    options:{
+      responsive:true, maintainAspectRatio:false,
+      plugins:{
+        legend:{ display:true, position:'top', labels:{ color:chartTickColor(), font:{size:10}, boxWidth:9 } }
+      },
+      scales:{
+        r:{
+          grid:{ color:chartGridColor() },
+          angleLines:{ color:chartGridColor() },
+          pointLabels:{ color:chartTickColor(), font:{size:8} },
+          ticks:{ display:false }
+        }
+      }
+    }
+  });
+
+  // Unique songs
+  const grid = document.getElementById('unique-songs-grid');
+  grid.style.gridTemplateColumns = `repeat(${countries.length}, 1fr)`;
+  grid.innerHTML = countries.map((code,i) => {
+    const otherKeys = new Set();
+    countries.filter((_,j)=>j!==i).forEach(c=>chartData[c].forEach(s=>otherKeys.add(`${s.title}|||${s.artist}`)));
+    const unique = chartData[code].filter(s=>!otherKeys.has(`${s.title}|||${s.artist}`)).slice(0,8);
+    return `<div>
+      <div style="font-size:11px;color:var(--text2);margin-bottom:7px">${COUNTRIES[code]?.flag||''} ${CName(code)} '+T('cpUnique')+'</div>
+      ${unique.map(s=>`<div style="padding:5px 0;border-bottom:1px solid var(--border)">
+        <div style="font-size:11px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(s.title)}</div>
+        <div style="font-size:10px;color:var(--text2)">${esc(s.artist)}</div>
+      </div>`).join('')}
+    </div>`;
+  }).join('');
+}
+
+// ============================================================
+// CROSSOVER PANEL
+// ============================================================
+function renderCrossoverPanel(songs) {
+  document.getElementById('crossover-list').innerHTML = songs.slice(0,50).map((x,i)=>`
+    <div class="crossover-card">
+      <div style="font-size:14px;font-weight:700;color:var(--text3);width:22px">${i+1}</div>
+      ${x.song.image?`<img style="width:40px;height:40px;border-radius:7px" src="${x.song.image}" alt="" loading="lazy">`:'<div style="width:40px;height:40px;border-radius:7px;background:var(--surface)"></div>'}
+      <div class="crossover-info">
+        <div class="crossover-name">${esc(x.song.title)}</div>
+        <div class="crossover-artist">${esc(x.song.artist)}</div>
+        <div class="crossover-countries">
+          ${x.countries.slice(0,10).map(c=>`<span class="mini-flag">${COUNTRIES[c]?.flag||c} ${CName(c)}</span>`).join('')}
+          ${x.countries.length>10?`<span class="mini-flag">+${x.countries.length-10}</span>`:''}
+        </div>
+      </div>
+      <div><div class="crossover-count">${x.countries.length}</div><div class="crossover-label">国上榜</div></div>
+    </div>
+  `).join('');
+
+  // Distribution chart
+  const dist = {};
+  songs.forEach(x=>{ dist[x.countries.length]=(dist[x.countries.length]||0)+1; });
+  const dk = Object.keys(dist).sort((a,b)=>a-b);
+  if (crossoverChart) crossoverChart.destroy();
+  crossoverChart = new Chart(document.getElementById('crossover-chart'), {
+    type:'bar',
+    data:{
+      labels: dk.map(k=>k+T('countriesLabel2')),
+      datasets:[{ data:dk.map(k=>dist[k]), backgroundColor: dk.map(k=>{ const n=parseInt(k); return n>=15?'#fa2d48':n>=8?'#ff6b8a':n>=4?'#f59e0b':'#4a9eff'; }), borderRadius:5, borderSkipped:false }]
+    },
+    options:{ responsive:true, maintainAspectRatio:false, plugins:{legend:{display:false}}, scales:{x:{ticks:{color:chartTickColor(),font:{size:9}},grid:{color:chartGridColor()}},y:{ticks:{color:chartTickColor(),font:{size:9}},grid:{color:chartGridColor()}}} }
+  });
+
+  // Similarity — always filter by Chinese region keys, display translated names
+  const regionKeys = ['亚太','欧洲','北美','拉美','非洲','中东'];
+  const rSongs = {};
+  regionKeys.forEach(r => {
+    const codes = Object.keys(COUNTRIES).filter(c=>COUNTRIES[c].region===r);
+    const s = new Set();
+    codes.forEach(c => { if(chartData[c]) chartData[c].forEach(x=>s.add(`${x.title}|||${x.artist}`)); });
+    rSongs[r] = s;
+  });
+  const simData=[], simLabels=[];
+
+  regionKeys.forEach((r1,i)=>regionKeys.forEach((r2,j)=>{ if(j>i&&rSongs[r1].size>0&&rSongs[r2].size>0) {
+    const inter=[...rSongs[r1]].filter(x=>rSongs[r2].has(x)).length;
+    const union=new Set([...rSongs[r1],...rSongs[r2]]).size;
+    simData.push(union>0?Math.round(inter/union*100):0);
+    simLabels.push(`${CRegionGroup(r1)}↔${CRegionGroup(r2)}`);
+  }}));
+  if (similarityChart) similarityChart.destroy();
+  similarityChart = new Chart(document.getElementById('similarity-chart'), {
+    type:'bar',
+    data:{ labels:simLabels, datasets:[{ data:simData, backgroundColor:'#1db954', borderRadius:5, borderSkipped:false }] },
+    options:{ indexAxis:'y', responsive:true, maintainAspectRatio:false, plugins:{legend:{display:false}},
+      scales:{ x:{ticks:{color:chartTickColor(),font:{size:9}},grid:{color:chartGridColor()},title:{display:true,text:T('insSimPct'),color:chartTitleColor(),font:{size:9}}}, y:{ticks:{color:chartLabelColor(),font:{size:9}},grid:{display:false}} } }
+  });
+
+  // Release date
+  const monthMap = {};
+  Object.values(chartData).forEach(ss => ss.slice(0,50).forEach(s=>{ if(s.releaseDate){const m=s.releaseDate.substring(0,7); monthMap[m]=(monthMap[m]||0)+1; } }));
+  const mks = Object.keys(monthMap).sort().slice(-12);
+  if (releaseChart) releaseChart.destroy();
+  releaseChart = new Chart(document.getElementById('release-chart'), {
+    type:'line',
+    data:{ labels:mks, datasets:[{ data:mks.map(k=>monthMap[k]), borderColor:'#4a9eff', backgroundColor:'rgba(74,158,255,0.08)', pointRadius:3, pointBackgroundColor:'#4a9eff', tension:.35, fill:true }] },
+    options:{ responsive:true, maintainAspectRatio:false, plugins:{legend:{display:false}},
+      scales:{ x:{ticks:{color:chartTickColor(),font:{size:9},maxRotation:35},grid:{color:chartGridColor()}}, y:{ticks:{color:chartTickColor(),font:{size:9}},grid:{color:chartGridColor()}} } }
+  });
+}
+
+// ============================================================
+// INSIGHTS
+// ============================================================
+function renderInsights(crossoverSongs, artistCount, genreTotal) {
+  const codes = Object.keys(chartData);
+  const insights = [];
+
+  if (crossoverSongs[0]) insights.push({ icon:'🔥',cls:'red', title: currentLang==='zh' ? `全球最热歌曲：《${crossoverSongs[0].song.title}》` : `Hottest song globally: "${crossoverSongs[0].song.title}"`, desc: currentLang==='zh' ? `${crossoverSongs[0].song.artist} · 在 ${crossoverSongs[0].countries.length} 个国家同时上榜` : `${crossoverSongs[0].song.artist} · Charts in ${crossoverSongs[0].countries.length} countries` });
+
+  const topArtist = Object.entries(artistCount).sort((a,b)=>b[1].size-a[1].size)[0];
+  if (topArtist) insights.push({ icon:'👑',cls:'amber', title: currentLang==='zh' ? `全球影响力最强：${topArtist[0]}` : `Most influential: ${topArtist[0]}`, desc: currentLang==='zh' ? `在 ${topArtist[1].size} 个国家均有歌曲上榜` : `Charts in ${topArtist[1].size} countries` });
+
+  let maxUnique=0, mostUnique='';
+  codes.forEach(code=>{
+    const myKeys=new Set(chartData[code].map(s=>`${s.title}|||${s.artist}`));
+    const others=new Set();
+    codes.filter(c=>c!==code).forEach(c=>chartData[c].forEach(s=>others.add(`${s.title}|||${s.artist}`)));
+    const u=[...myKeys].filter(k=>!others.has(k)).length;
+    if(u>maxUnique){maxUnique=u;mostUnique=code;}
+  });
+  if (mostUnique) insights.push({ icon:'🌿',cls:'green', title: currentLang==='zh' ? `音乐最独特：${CName(mostUnique)}` : `Most unique music: ${CName(mostUnique)}`, desc: currentLang==='zh' ? `${maxUnique} 首歌曲仅在该地区上榜，本土化程度最高` : `${maxUnique} songs only charted here — highest localization` });
+
+  const topGenre = Object.entries(genreTotal).sort((a,b)=>b[1]-a[1])[0];
+  if (topGenre) insights.push({ icon:'🎵',cls:'blue', title: currentLang==='zh' ? `最主流流派：${topGenre[0]}` : `Top genre: ${topGenre[0]}`, desc: currentLang==='zh' ? `在各国 Top 10 中共出现 ${topGenre[1]} 次` : `Appears ${topGenre[1]} times across Top 10s` });
+
+  const kpop = codes.filter(c=>chartData[c].slice(0,20).some(s=>s.genre==='K-Pop'));
+  if (kpop.length>2) insights.push({ icon:'🇰🇷',cls:'purple', title: currentLang==='zh' ? `K-Pop 渗透 ${kpop.length} 个国家` : `K-Pop penetrates ${kpop.length} countries`, desc: currentLang==='zh' ? `在 ${kpop.map(c=>CName(c)).slice(0,6).join('、')} 等 Top 20 均有出现` : `Appears in Top 20 of ${kpop.map(c=>CName(c)).slice(0,6).join(', ')} etc.` });
+
+  const afro = codes.filter(c=>chartData[c].slice(0,20).some(s=>['Afrobeats','Afropop','African Music'].includes(s.genre)));
+  if (afro.length>1) insights.push({ icon:'🌍',cls:'amber', title: currentLang==='zh' ? `非洲音乐冲出非洲` : `African music goes global`, desc: currentLang==='zh' ? `Afrobeats 在 ${afro.map(c=>CName(c)).join('、')} 上榜` : `Afrobeats charts in ${afro.map(c=>CName(c)).join(', ')}` });
+
+  document.getElementById('insight-list').innerHTML = insights.map(i=>`
+    <div class="insight-item">
+      <div class="insight-icon ${i.cls}">${i.icon}</div>
+      <div class="insight-text"><div class="title">${esc(i.title)}</div><div class="desc">${esc(i.desc)}</div></div>
+    </div>
+  `).join('');
+
+  // Heatrank
+  const heatCodes = codes.sort((a,b)=>{
+    const ca=Object.values(allCharts.crossoverMap).filter(x=>x.countries.includes(a)).length;
+    const cb=Object.values(allCharts.crossoverMap).filter(x=>x.countries.includes(b)).length;
+    return cb-ca;
+  }).slice(0,20);
+  const heatVals = heatCodes.map(c=>Object.values(allCharts.crossoverMap).filter(x=>x.countries.includes(c)).length);
+  const maxHV = Math.max(...heatVals,1);
+  if (heatrankChart) heatrankChart.destroy();
+  heatrankChart = new Chart(document.getElementById('heatrank-chart'), {
+    type:'bar',
+    data:{
+      labels: heatCodes.map(c=>`${COUNTRIES[c]?.flag||''} ${CName(c)}`),
+      datasets:[{ data:heatVals, backgroundColor:heatVals.map(v=>`rgba(250,45,72,${0.2+v/maxHV*0.75})`), borderRadius:4, borderSkipped:false }]
+    },
+    options:{ indexAxis:'y', responsive:true, maintainAspectRatio:false, plugins:{legend:{display:false}},
+      scales:{ x:{ticks:{color:chartTickColor(),font:{size:9}},grid:{color:chartGridColor()},title:{display:true,text:T('insCrossCount'),color:chartTitleColor(),font:{size:9}}}, y:{ticks:{color:chartLabelColor(),font:{size:10}},grid:{display:false}} } }
+  });
+
+  // Diversity
+  const divMap = {};
+  codes.forEach(c=>{ divMap[c]=new Set(chartData[c].slice(0,50).map(s=>s.genre)).size; });
+  document.getElementById('diversity-list').innerHTML = Object.entries(divMap).sort((a,b)=>b[1]-a[1]).slice(0,10).map(([code,cnt])=>`
+    <div style="display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid var(--border)">
+      <span>${COUNTRIES[code]?.flag||''}</span>
+      <span style="font-size:11px;flex:1">${CName(code)}</span>
+      <span style="font-size:12px;font-weight:600;color:var(--purple)">${cnt}</span>
+      <span style="font-size:10px;color:var(--text3)">种</span>
+    </div>
+  `).join('');
+
+  // New songs
+  const now = Date.now();
+  const newSongs = [];
+  const seenNew = new Set();
+  Object.values(chartData).forEach(ss => ss.forEach(s=>{ if(s.releaseDate){const d=new Date(s.releaseDate).getTime(); const da=(now-d)/86400000; if(da<30){const k=`${s.title}|||${s.artist}`; if(!seenNew.has(k)){seenNew.add(k);newSongs.push({...s,daysAgo:Math.round(da)});}}} }));
+  newSongs.sort((a,b)=>a.daysAgo-b.daysAgo);
+  document.getElementById('new-songs-list').innerHTML = newSongs.slice(0,10).map(s=>`
+    <div style="padding:5px 0;border-bottom:1px solid var(--border)">
+      <div style="font-size:11px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(s.title)}</div>
+      <div style="font-size:10px;color:var(--text2)">${esc(s.artist)} · ${s.daysAgo===0?T('insToday'):s.daysAgo+T('insDaysAgo')}'+T('insRelease')+'</div>
+    </div>
+  `).join('') || '<div style="color:var(--text3);font-size:11px;padding:10px">暂无近期数据</div>';
+
+  // Region stats
+  const regionMap = {};
+  codes.forEach(c=>{ const r=COUNTRIES[c]?.region||'其他'; regionMap[r]=(regionMap[r]||0)+1; });
+  document.getElementById('region-stats-list').innerHTML = Object.entries(regionMap).sort((a,b)=>b[1]-a[1]).map(([r,cnt])=>`
+    <div style="display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid var(--border)">
+      <span style="font-size:11px;flex:1;color:var(--text2)">${CRegionGroup(r)}</span>
+      <div style="flex:2;height:5px;background:var(--surface2);border-radius:3px">
+        <div style="height:100%;background:var(--blue);border-radius:3px;width:${Math.round(cnt/codes.length*100)}%"></div>
+      </div>
+      <span style="font-size:12px;font-weight:600;color:var(--blue)">${cnt}</span>
+      <span style="font-size:10px;color:var(--text3)">国</span>
+    </div>
+  `).join('');
+}
+
+// ============================================================
+// SEARCH — iTunes Search API
+// ============================================================
+let searchResults = [];
+let searchSelectedIdx = -1;
+
+async function performSearch() {
+  const query = document.getElementById('search-input').value.trim();
+  if (!query) { showToast('⚠️ '+(currentLang==='zh'?'请输入搜索关键词':'Please enter a search term')); return; }
+  const type = document.getElementById('search-type').value;
+  const btn = document.getElementById('search-btn');
+  btn.disabled = true;
+  btn.textContent = T('srSearching');
+  document.getElementById('search-status').textContent = '正在调用 iTunes 搜索接口...';
+
+  const entity = type === 'artist' ? 'musicArtist' : 'song';
+  const url = `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&media=music&entity=${entity}&limit=25&lang=zh-CN`;
+  try {
+    const res = await fetch(url);
+    const data = await res.json();
+    searchResults = data.results || [];
+    document.getElementById('search-status').textContent =
+      T('srFound') + ' ' + searchResults.length + ' ' + T('srResults') + ' · ' + new Date().toLocaleTimeString(currentLang === 'zh' ? 'zh-CN' : 'en-US');
+    document.getElementById('search-results-count').textContent = searchResults.length + ' ' + T('entries');
+    renderSearchResults(type);
+    document.getElementById('search-results-grid').style.display = '';
+    document.getElementById('search-empty').style.display = 'none';
+  } catch(e) {
+    document.getElementById('search-status').textContent = '❌ ' + T('searchNoResult');
+    showToast('❌ '+(currentLang==='zh'?'搜索失败：':'Search failed: ')+e.message);
+  }
+  btn.disabled = false;
+  btn.textContent = '搜索';
+}
+
+function renderSearchResults(type) {
+  const list = document.getElementById('search-results-list');
+  if (!searchResults.length) {
+    list.innerHTML = '<div style="color:var(--text3);font-size:12px;padding:20px;text-align:center">无结果，请换关键词重试</div>';
+    return;
+  }
+  list.innerHTML = searchResults.map((item, i) => {
+    if (type === 'artist') {
+      return `<div style="display:flex;align-items:center;gap:9px;padding:8px 10px;border-radius:7px;cursor:pointer;background:${searchSelectedIdx===i?'var(--surface2)':'transparent'};border:1px solid ${searchSelectedIdx===i?'var(--border2)':'transparent'};transition:all .1s"
+        onclick="selectSearchResult(${i})"
+        onmouseenter="this.style.background='var(--surface2)'" onmouseleave="if(${i}!==searchSelectedIdx)this.style.background='transparent'">
+        ${item.artworkUrl100?`<img src="${item.artworkUrl100.replace('100x100bb','64x64bb')}" style="width:40px;height:40px;border-radius:50%;object-fit:cover;flex-shrink:0" alt="">`:`<div style="width:40px;height:40px;border-radius:50%;background:var(--surface2);display:flex;align-items:center;justify-content:center;font-size:18px;flex-shrink:0">🎤</div>`}
+        <div style="flex:1;min-width:0">
+          <div style="font-size:12px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(item.artistName)}</div>
+          <div style="font-size:10px;color:var(--text3);margin-top:1px">艺人 · ${item.primaryGenreName||'未知流派'}</div>
+        </div>
+      </div>`;
+    }
+    return `<div style="display:flex;align-items:center;gap:9px;padding:8px 10px;border-radius:7px;cursor:pointer;background:${searchSelectedIdx===i?'var(--surface2)':'transparent'};border:1px solid ${searchSelectedIdx===i?'var(--border2)':'transparent'};transition:all .1s"
+      onclick="selectSearchResult(${i})"
+      onmouseenter="this.style.background='var(--surface2)'" onmouseleave="if(${i}!==searchSelectedIdx)this.style.background='transparent'">
+      ${item.artworkUrl100?`<img src="${item.artworkUrl100.replace('100x100bb','64x64bb')}" style="width:40px;height:40px;border-radius:5px;object-fit:cover;flex-shrink:0" alt="">`:`<div style="width:40px;height:40px;border-radius:5px;background:var(--surface2);flex-shrink:0"></div>`}
+      <div style="flex:1;min-width:0">
+        <div style="font-size:12px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(item.trackName||item.collectionName)}</div>
+        <div style="font-size:10px;color:var(--text2);margin-top:1px">${esc(item.artistName)}</div>
+        <div style="font-size:9px;color:var(--text3);margin-top:1px">${item.primaryGenreName||''} · ${item.releaseDate?item.releaseDate.substring(0,4):''}</div>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function selectSearchResult(idx) {
+  searchSelectedIdx = idx;
+  renderSearchResults(document.getElementById('search-type').value);
+  const item = searchResults[idx];
+  const type = document.getElementById('search-type').value;
+  if (type === 'artist') {
+    renderArtistHeat(item);
+  } else {
+    renderSongHeat(item);
+  }
+}
+
+function renderSongHeat(item) {
+  const songTitle = item.trackName || '';
+  const artistName = item.artistName || '';
+  const songKey = `${songTitle}|||${artistName}`;
+
+  // 1) Check loaded chartData for this song
+  const matchedCountries = [];
+  Object.keys(chartData).forEach(code => {
+    const found = chartData[code].find(s => s.title === songTitle && s.artist === artistName);
+    if (found) matchedCountries.push({ code, rank: found.rank, song: found });
+  });
+
+  // 2) Also check crossoverMap
+  const crossoverInfo = allCharts.crossoverMap?.[songKey];
+  const crossoverCountries = crossoverInfo?.countries || matchedCountries.map(m => m.code);
+
+  const panel = document.getElementById('search-detail-panel');
+
+  // Build country heat bars
+  const heatBars = matchedCountries.length
+    ? matchedCountries.sort((a,b) => a.rank - b.rank).map(m => {
+        const cnt = COUNTRIES[m.code];
+        return `<div style="display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid var(--border)">
+          <span style="font-size:14px;width:24px;text-align:center">${cnt?.flag||'🌐'}</span>
+          <span style="font-size:11px;width:70px;color:var(--text2)">${CName(m.code)}</span>
+          <div style="flex:1;height:5px;background:var(--surface);border-radius:3px">
+            <div style="height:100%;background:var(--accent);border-radius:3px;width:${Math.max(8, 100 - (m.rank-1)*2)}%"></div>
+          </div>
+          <span style="font-size:11px;font-weight:600;color:var(--accent2);width:36px;text-align:right">#${m.rank}</span>
+        </div>`;
+      }).join('')
+    : '<div style="color:var(--text3);font-size:12px;padding:16px">' + (currentLang==='zh'?'当前已加载的国家榜单中未找到此歌曲':'Song not found in loaded charts') + '</div>';
+
+  panel.innerHTML = `
+    <div style="display:flex;flex-direction:column;gap:12px">
+      <!-- Song Info Card -->
+      <div class="card" style="padding:14px 16px">
+        <div style="display:flex;align-items:center;gap:12px;margin-bottom:10px">
+          ${item.artworkUrl100?`<img src="${item.artworkUrl100.replace('100x100bb','200x200bb')}" style="width:72px;height:72px;border-radius:8px;object-fit:cover;flex-shrink:0" alt="">`:''}
+          <div style="flex:1;min-width:0">
+            <div style="font-size:15px;font-weight:600;line-height:1.3">${esc(songTitle)}</div>
+            <div style="font-size:12px;color:var(--text2);margin-top:3px">${esc(artistName)}</div>
+            <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap">
+              <span class="genre-tag">${esc(item.primaryGenreName||'Unknown')}</span>
+              ${item.releaseDate?`<span class="genre-tag">${item.releaseDate.substring(0,4)} '+T('srSongRelease')+'</span>`:''}
+              ${item.trackTimeMillis?`<span class="genre-tag">${Math.floor(item.trackTimeMillis/60000)}:${String(Math.floor((item.trackTimeMillis%60000)/1000)).padStart(2,'0')}</span>`:''}
+            </div>
+          </div>
+        </div>
+        ${item.trackViewUrl?`<a href="${item.trackViewUrl}" target="_blank" style="display:inline-block;padding:6px 14px;background:var(--accent);color:white;border-radius:16px;font-size:11px;text-decoration:none;font-weight:500">'+T('srOpenApple')+' 🔗</a>`:''}
+      </div>
+
+      <!-- Global Heat -->
+      <div class="card" style="padding:14px 16px">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
+          <div style="font-size:13px;font-weight:600">🌍 ${T('globalHeat')}</div>
+          <span class="card-badge badge-red">${matchedCountries.length}${currentLang==='zh'?'国上榜':' countries'}</span>
+        </div>
+        ${matchedCountries.length
+          ? `<div style="margin-bottom:8px;font-size:11px;color:var(--text2)">${currentLang==='zh'?`在已加载的 ${Object.keys(chartData).length} 国榜单中，有 <strong style="color:var(--accent2)">${matchedCountries.length}</strong> 国上榜`:`In ${Object.keys(chartData).length} loaded charts, <strong style="color:var(--accent2)">${matchedCountries.length}</strong> countries have this song`}</div>
+             <div style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:10px">${matchedCountries.map(m=>{
+               const cnt=COUNTRIES[m.code];
+               return `<span style="font-size:10px;padding:2px 6px;background:rgba(250,45,72,0.12);border-radius:4px">${cnt?.flag||''} #${m.rank}</span>`;
+             }).join('')}</div>
+             ${heatBars}
+             <div style="margin-top:12px"><canvas id="search-song-rank-chart" role="img" aria-label="各国排行"></canvas></div>`
+          : `<div style="padding:20px 0;text-align:center;color:var(--text3);font-size:12px">
+              <div style="font-size:28px;margin-bottom:8px">📭</div>
+              <div>${currentLang==='zh'?`已加载的 ${Object.keys(chartData).length} 国榜单中未找到此歌曲`:`Song not found in ${Object.keys(chartData).length} loaded country charts`}</div>
+              <div style="margin-top:4px;font-size:11px;color:var(--text3)">${currentLang==='zh'?'请先抓取更多国家数据，或此歌曲未进入这些国家的 Top 榜单':'Fetch more country data, or this song may not be in their Top charts'}</div>
+            </div>`
+        }
+      </div>
+
+      <!-- Cross-reference with crossover data -->
+      ${crossoverInfo&&crossoverInfo.countries.length>matchedCountries.length?`
+      <div class="card" style="padding:14px 16px">
+        <div style="font-size:13px;font-weight:600;margin-bottom:8px">🔥 ${T('crossGlobalHeat')}</div>
+        <div style="font-size:11px;color:var(--text2);margin-bottom:8px">${currentLang==='zh'?`此歌曲共在 ${crossoverInfo.countries.length} 个国家/地区上榜`:`This song charts in ${crossoverInfo.countries.length} countries/regions`}</div>
+        <div style="display:flex;flex-wrap:wrap;gap:4px">${crossoverInfo.countries.map(c=>{
+          const cnt=COUNTRIES[c];
+          return `<span style="font-size:10px;padding:2px 6px;background:var(--surface2);border-radius:4px">${cnt?.flag||c} ${CName(c)}</span>`;
+        }).join('')}</div>
+      </div>`:''}
+    </div>
+  `;
+
+  // Render rank chart
+  if (matchedCountries.length) {
+    setTimeout(() => {
+      const ctx = document.getElementById('search-song-rank-chart');
+      if (!ctx) return;
+      if (searchSongChart) searchSongChart.destroy();
+      const sorted = matchedCountries.sort((a,b) => a.rank - b.rank);
+      searchSongChart = new Chart(ctx, {
+        type: 'bar',
+        data: {
+          labels: sorted.map(m => `${COUNTRIES[m.code]?.flag||''} ${CName(m.code)}`),
+          datasets: [{
+            label: '排名',
+            data: sorted.map(m => m.rank),
+            backgroundColor: sorted.map(m => m.rank<=3?'#fa2d48':m.rank<=10?'#ff6b8a':'#4a9eff'),
+            borderRadius: 4,
+            borderSkipped: false
+          }]
+        },
+        options: {
+          indexAxis: 'y',
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { display: false } },
+          scales: {
+            x: { reverse: true, grid: {color:chartGridColor()}, ticks: { color: chartTickColor(), font: {size:9}, reverse: true } },
+            y: { grid: {display:false}, ticks: { color: chartLabelColor(), font: {size:9} } }
+          }
+        }
+      });
+      // Set canvas height
+      ctx.style.height = Math.max(120, sorted.length * 22) + 'px';
+    }, 50);
+  }
+}
+
+function renderArtistHeat(item) {
+  const artistName = item.artistName || '';
+
+  const artistSongs = {};
+  Object.keys(chartData).forEach(code => {
+    const songs = chartData[code].filter(s => s.artist === artistName);
+    if (songs.length) artistSongs[code] = songs;
+  });
+
+  const totalCountries = Object.keys(artistSongs).length;
+  const panel = document.getElementById('search-detail-panel');
+
+  const imgSrc = item.artistLinkUrl || '';
+  const imgHtml = imgSrc
+    ? `<img src="${imgSrc.replace('100x100bb','200x200bb')}" style="width:72px;height:72px;border-radius:50%;object-fit:cover;flex-shrink:0" onerror="this.style.display='none'" alt="">`
+    : `<div style="width:72px;height:72px;border-radius:50%;background:var(--surface2);display:flex;align-items:center;justify-content:center;font-size:32px;flex-shrink:0">🎤</div>`;
+
+  panel.innerHTML = `
+    <div style="display:flex;flex-direction:column;gap:12px">
+      <div class="card" style="padding:14px 16px">
+        <div style="display:flex;align-items:center;gap:12px;margin-bottom:10px">
+          ${imgHtml}
+          <div style="flex:1;min-width:0">
+            <div style="font-size:15px;font-weight:600;line-height:1.3">${esc(artistName)}</div>
+            <div style="font-size:12px;color:var(--text2);margin-top:3px">${item.primaryGenreName||''}</div>
+            <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap">
+              <span class="genre-tag">${totalCountries} '+T('srCountryOnChart')+'</span>
+              <span class="genre-tag">${Object.values(artistSongs).flat().length} '+T('srRecords')+'</span>
+              ${item.artistLinkUrl?`<a href="${item.artistLinkUrl}" target="_blank" style="font-size:10px;color:var(--accent2);text-decoration:none">在 Apple Music 查看 →</a>`:''}
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="card" style="padding:14px 16px">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
+          <div style="font-size:13px;font-weight:600">🌍 各国上榜详情</div>
+          <span class="card-badge badge-purple">${totalCountries} '+T('countriesLabel2')+'</span>
+        </div>
+        ${totalCountries
+          ? Object.entries(artistSongs).sort((a,b)=>b[1].length-a[1].length).map(([code, songs])=>{
+              const cnt = COUNTRIES[code];
+              return `<div style="padding:6px 0;border-bottom:1px solid var(--border)">
+                <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">
+                  <span style="font-size:14px">${cnt?.flag||'🌐'}</span>
+                  <span style="font-size:11px;font-weight:500">${CName(code)}</span>
+                  <span style="font-size:10px;color:var(--text3)">${songs.length} '+T('songsLabel2')+'</span>
+                </div>
+                ${songs.slice(0,8).map(s=>`<div style="font-size:10px;color:var(--text2);padding:1px 0 1px 22px">#${s.rank} ${esc(s.title)}</div>`).join('')}
+              </div>`;
+            }).join('')
+          : `<div style="padding:20px 0;text-align:center;color:var(--text3);font-size:12px">
+              <div style="font-size:28px;margin-bottom:8px">🎤</div>
+              <div>${currentLang==='zh'?`已加载的 ${Object.keys(chartData).length} 国榜单中未找到此艺人的歌曲`:`No songs by this artist found in ${Object.keys(chartData).length} loaded country charts`}</div>
+            </div>`
+        }
+      </div>
+    </div>
+  `;
+}
+
+// ============================================================
+// TABS
+// ============================================================
+function switchTab(name, btn) {
+  document.querySelectorAll('.tab').forEach(t=>t.classList.remove('active'));
+  document.querySelectorAll('.panel').forEach(p=>p.classList.remove('active'));
+  btn.classList.add('active');
+  document.getElementById('panel-'+name).classList.add('active');
+  if (name==='countries'&&!selectedCountry&&Object.keys(chartData).length>0) {
+    const first = Object.keys(chartData)[0];
+    showCountryDetail(first);
+    selectedCountry = first;
+    renderChips(currentRegionFilter);
+  }
+  if (name==='search') {
+    if (!searchResults.length) {
+      document.getElementById('search-results-grid').style.display = 'none';
+      document.getElementById('search-empty').style.display = '';
+    }
+  }
+}
+
+function switchTabByName(name) {
+  const tabs = document.querySelectorAll('.tab');
+  const panels = document.querySelectorAll('.panel');
+  const names = ['overview','global','countries','compare','crossover','search','insights'];
+  const i = names.indexOf(name);
+  if (i < 0) return;
+  tabs.forEach(t=>t.classList.remove('active'));
+  panels.forEach(p=>p.classList.remove('active'));
+  tabs[i]?.classList.add('active');
+  document.getElementById('panel-'+name)?.classList.add('active');
+}
+
+// ============================================================
+// UTILS
+// ============================================================
+function esc(str) { return String(str||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function showToast(msg) { const t=document.getElementById('toast'); t.textContent=msg; t.style.display='block'; setTimeout(()=>t.style.display='none',3500); }
+
+// Initialize chips on load
+populateCountryChips();
+onRegionPresetChange();
+// Initialize language from localStorage
+applyLang();
+</script>
+</body>
+</html>
